@@ -295,6 +295,14 @@ final class Renderer: NSObject, MTKViewDelegate {
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
 
     func draw(in view: MTKView) {
+        // MTKView invokes its delegate on the main thread; the game
+        // controller is main-actor isolated, so assert that here and run
+        // the real draw in an isolated method.
+        MainActor.assumeIsolated { drawMain(in: view) }
+    }
+
+    @MainActor
+    private func drawMain(in view: MTKView) {
         guard let controller, let drawable = view.currentDrawable,
               let passDesc = view.currentRenderPassDescriptor else { return }
         let frameStart = CACurrentMediaTime()
@@ -394,6 +402,7 @@ final class Renderer: NSObject, MTKViewDelegate {
     }
 
     private var cubeBuffer: MTLBuffer?
+    @MainActor
     private func drawParticles(enc: MTLRenderCommandEncoder, sim: Simulation, uniforms: Uniforms) {
         var instances: [Float] = []
         if controller?.settings.particlesEnabled ?? true {
@@ -439,12 +448,17 @@ final class Renderer: NSObject, MTKViewDelegate {
                            instanceCount: instances.count / 8)
     }
 
+    @MainActor
     private func drawHighlight(enc: MTLRenderCommandEncoder, controller: GameController, uniforms: Uniforms) {
         guard let cell = controller.highlightCell else { return }
         let s = World.voxelSize
         let o = SIMD3<Float>(Float(cell.x) * s, Float(cell.y) * s, Float(cell.z) * s)
-        let corners = (0..<8).map { i in
-            o + SIMD3<Float>(Float((i >> 0) & 1) * s, Float((i >> 1) & 1) * s, Float((i >> 2) & 1) * s)
+        var corners: [SIMD3<Float>] = []
+        for i in 0..<8 {
+            let cx = Float((i >> 0) & 1) * s
+            let cy = Float((i >> 1) & 1) * s
+            let cz = Float((i >> 2) & 1) * s
+            corners.append(o + SIMD3<Float>(cx, cy, cz))
         }
         let edges = [(0, 1), (1, 3), (3, 2), (2, 0), (4, 5), (5, 7), (7, 6), (6, 4), (0, 4), (1, 5), (2, 6), (3, 7)]
         var verts: [Float] = []

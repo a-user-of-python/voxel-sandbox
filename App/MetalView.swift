@@ -94,13 +94,13 @@ struct MetalView: UIViewRepresentable {
         @objc func tap(_ g: UITapGestureRecognizer) {
             guard let view = g.view else { return }
             let (ndc, aspect) = self.ndc(for: g.location(in: view), in: view)
-            controller.useTool(ndc: ndc, aspect: aspect)
+            MainActor.assumeIsolated { _ = controller.useTool(ndc: ndc, aspect: aspect) }
         }
 
         @objc func longPress(_ g: UILongPressGestureRecognizer) {
             guard g.state == .began, let view = g.view else { return }
             let (ndc, aspect) = self.ndc(for: g.location(in: view), in: view)
-            controller.useTool(ndc: ndc, aspect: aspect, inspectOnly: true)
+            MainActor.assumeIsolated { _ = controller.useTool(ndc: ndc, aspect: aspect, inspectOnly: true) }
         }
     }
 }
