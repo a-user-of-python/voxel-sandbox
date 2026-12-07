@@ -96,9 +96,21 @@ final class SimulationTests: XCTestCase {
         let steel = MaterialDB.id(forKey: "steel")!
         sim.place(cell: IV3(3, 15, 3), material: steel)
         XCTAssertEqual(sim.bodies.count, 1, "unsupported voxel becomes a body")
-        step(sim, seconds: 5)
+        // Trace the fall in 0.25 s slices to diagnose the resting state.
+        var trace: [String] = []
+        for i in 0..<20 {
+            step(sim, seconds: 0.25)
+            if let b = sim.bodies.first {
+                trace.append(String(format: "%.2fs y=%.3f vy=%.2f asleep=%@ contacts=%d",
+                                    Float(i + 1) * 0.25, b.position.y, b.velocity.y,
+                                    b.asleep ? "1" : "0", b.contactCount))
+            } else {
+                trace.append(String(format: "%.2fs docked", Float(i + 1) * 0.25))
+                break
+            }
+        }
         XCTAssertEqual(sim.bodies.count, 0,
-                       "body should dock back into the world; body pos=\(String(describing: sim.bodies.first?.position)) vel=\(String(describing: sim.bodies.first?.velocity)) asleep=\(String(describing: sim.bodies.first?.asleep)) contacts=\(String(describing: sim.bodies.first?.contactCount))")
+                       "body should dock back into the world; trace: \(trace.joined(separator: " | "))")
         // The impact may crater the dirt, so the voxel can rest at y 3 or 4;
         // what matters is that it is back in the static world in its column.
         var found = false
