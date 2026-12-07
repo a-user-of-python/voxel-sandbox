@@ -23,7 +23,8 @@ final class MaterialTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(def.toughness, 0, def.key)
             XCTAssertTrue((0...1).contains(def.brittleness), def.key)
             if let mp = def.meltingPoint, let bp = def.boilingPoint {
-                XCTAssertLessThan(mp, bp, def.key)
+                // mp == bp is legitimate for elements that sublime (e.g. arsenic).
+                XCTAssertLessThanOrEqual(mp, bp, def.key)
             }
         }
         // Grounded spot checks (standard reference values).
