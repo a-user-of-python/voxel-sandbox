@@ -206,7 +206,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             vd.attributes[2].format = .float4; vd.attributes[2].offset = 24; vd.attributes[2].bufferIndex = 0
             vd.layouts[0].stride = MemoryLayout<Vertex>.stride
             desc.vertexDescriptor = vd
-            return try! device.makeRenderPipelineState(descriptor: desc)
+            return try! dev.makeRenderPipelineState(descriptor: desc)
         }
         opaquePipeline = makePipeline(vertex: "voxel_vertex", blending: false)
         transparentPipeline = makePipeline(vertex: "voxel_vertex", blending: true)
@@ -230,7 +230,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         pvd.attributes[4].format = .float; pvd.attributes[4].offset = 28; pvd.attributes[4].bufferIndex = 2
         pvd.layouts[2].stride = 32; pvd.layouts[2].stepFunction = .perInstance
         pdesc.vertexDescriptor = pvd
-        particlePipeline = try! device.makeRenderPipelineState(descriptor: pdesc)
+        particlePipeline = try! dev.makeRenderPipelineState(descriptor: pdesc)
 
         // Line pipeline.
         let ldesc = MTLRenderPipelineDescriptor()
@@ -243,12 +243,12 @@ final class Renderer: NSObject, MTKViewDelegate {
         lvd.attributes[1].format = .float4; lvd.attributes[1].offset = 12; lvd.attributes[1].bufferIndex = 0
         lvd.layouts[0].stride = 28
         ldesc.vertexDescriptor = lvd
-        linePipeline = try! device.makeRenderPipelineState(descriptor: ldesc)
+        linePipeline = try! dev.makeRenderPipelineState(descriptor: ldesc)
 
         let ddesc = MTLDepthStencilDescriptor()
         ddesc.depthCompareFunction = .less
         ddesc.isDepthWriteEnabled = true
-        depthState = device.makeDepthStencilState(descriptor: ddesc)!
+        depthState = dev.makeDepthStencilState(descriptor: ddesc)!
         super.init()
     }
 
