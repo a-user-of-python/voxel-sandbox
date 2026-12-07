@@ -37,6 +37,10 @@ public enum DamageSystem {
         let def = MaterialDB.def(id)
         if def.toughness >= 1e6 { return false } // bedrock & fluids don't fracture
         var st = world.state(at: cell)
+        // Energy the voxel can still absorb before fracturing. The excess
+        // after fracture is what's left over — it must NOT scale with the
+        // overshoot, or crack propagation grows quadratically and never ends.
+        let absorbed = effectiveToughness(def) * max(st.health, 0)
         st.health -= energyKJ / effectiveToughness(def)
         if st.health > 0 {
             world.setState(at: cell, st)
@@ -46,7 +50,7 @@ public enum DamageSystem {
             }
             return false
         }
-        fractureWorld(sim, cell: cell, def: def, excessKJ: energyKJ * max(0, -st.health))
+        fractureWorld(sim, cell: cell, def: def, excessKJ: max(0, energyKJ - absorbed))
         return true
     }
 
@@ -58,6 +62,7 @@ public enum DamageSystem {
         let def = MaterialDB.def(id)
         if def.toughness >= 1e6 { return false }
         var st = body.state(atLocal: local)
+        let absorbed = effectiveToughness(def) * max(st.health, 0)
         st.health -= energyKJ / effectiveToughness(def)
         if st.health > 0 {
             body.setState(atLocal: local, st)
@@ -67,7 +72,7 @@ public enum DamageSystem {
             }
             return false
         }
-        fractureBody(sim, body: body, local: local, def: def, excessKJ: energyKJ * max(0, -st.health))
+        fractureBody(sim, body: body, local: local, def: def, excessKJ: max(0, energyKJ - absorbed))
         return true
     }
 
