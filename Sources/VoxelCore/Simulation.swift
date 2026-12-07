@@ -661,9 +661,12 @@ public final class Simulation {
                     }
                 }
             }
-            // Positional de-penetration (deepest contacts dominate).
+            // Positional de-penetration: keep the strongest push per axis,
+            // so a side contact can never cancel the vertical recovery.
             let push = c.normal * max(0, c.depth - 0.004) * 0.6
-            if push.length > maxPush.length { maxPush = push }
+            if abs(push.x) > abs(maxPush.x) { maxPush.x = push.x }
+            if abs(push.y) > abs(maxPush.y) { maxPush.y = push.y }
+            if abs(push.z) > abs(maxPush.z) { maxPush.z = push.z }
         }
         if maxPush.lengthSquared > 0 {
             b.position += maxPush.clampedLength(max: 0.12)
@@ -811,7 +814,7 @@ public final class Simulation {
             let wc = b.position + snapped.rotate(b.comOffset(of: local))
             let cell = World.cell(at: wc)
             let centre = World.centre(of: cell)
-            if (wc - centre).length > 0.09 { return }
+            if (wc - centre).length > 0.15 { return }
             if world.get(cell) != 0 { return }
             if targets[cell] != nil { return }
             targets[cell] = (mat, b.components[local], b.states[local])

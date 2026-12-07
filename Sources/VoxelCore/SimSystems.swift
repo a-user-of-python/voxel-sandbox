@@ -448,6 +448,14 @@ public enum ThermalSystem {
     static func applyPhaseChange(sim: Simulation, cell: IV3, to mat: UInt16) {
         let old = sim.world.get(cell)
         guard old != mat else { return }
+        if mat == 0 {
+            // Consumed completely (e.g. burned away): clear the cell.
+            sim.world.set(cell, 0)
+            sim.worldComponents.removeValue(forKey: cell)
+            sim.world.states.removeValue(forKey: cell)
+            sim.markSupportDirty(around: cell)
+            return
+        }
         let oldDef = MaterialDB.def(old)
         let newDef = MaterialDB.def(mat)
         sim.world.set(cell, mat)
@@ -665,7 +673,7 @@ public enum ChemistrySystem {
             let def = MaterialDB.def(sim.world.get(cell))
             let mass = def.density * World.voxelVolume
             if mass > 0 { st.temperature += kj * 1000 / (mass * max(def.specificHeat, 1)) * 60 }
-            if kj > 150 { st.burnTime = max(st.burnTime, 0.5) }
+            if kj > 150 && def.ignitionPoint != nil { st.burnTime = max(st.burnTime, 0.5) }
             sim.world.states[cell] = st
         }
         for (cell, gas) in gases where sim.world.get(cell) == 0 {
