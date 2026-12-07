@@ -662,7 +662,7 @@ public final class Simulation {
                     b.applyImpulse(jt, at: c.point)
                 }
                 // Impact damage (energy at this contact, kJ).
-                let energy = 0.5 * mEff * vn * vn / 1000 * 2.0
+                let energy = 0.5 * mEff * vn * vn / 1000 // true kinetic energy share, kJ
                 if energy > 0.05 {
                     DamageSystem.impactWorld(self, cell: c.worldCell, energyKJ: energy, soundAt: c.point)
                     DamageSystem.impactBody(self, body: b, local: c.bodyVoxel, energyKJ: energy, soundAt: c.point)
@@ -734,7 +734,7 @@ public final class Simulation {
                 let j = -(1 + e) * vn * mEff
                 small.applyImpulse(c.normal * j, at: c.point)
                 big.applyImpulse(-c.normal * j, at: c.point)
-                let energy = 0.5 * mEff * vn * vn / 1000 * 2.0
+                let energy = 0.5 * mEff * vn * vn / 1000 // true kinetic energy share, kJ
                 if energy > 0.05 {
                     DamageSystem.impactBody(self, body: small, local: c.sLocal, energyKJ: energy, soundAt: c.point)
                     DamageSystem.impactBody(self, body: big, local: c.bLocal, energyKJ: energy, soundAt: c.point)
