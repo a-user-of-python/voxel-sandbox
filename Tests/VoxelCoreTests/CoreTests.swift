@@ -97,7 +97,8 @@ final class SimulationTests: XCTestCase {
         sim.place(cell: IV3(3, 15, 3), material: steel)
         XCTAssertEqual(sim.bodies.count, 1, "unsupported voxel becomes a body")
         step(sim, seconds: 5)
-        XCTAssertEqual(sim.bodies.count, 0, "body should dock back into the world")
+        XCTAssertEqual(sim.bodies.count, 0,
+                       "body should dock back into the world; body pos=\(String(describing: sim.bodies.first?.position)) vel=\(String(describing: sim.bodies.first?.velocity)) asleep=\(String(describing: sim.bodies.first?.asleep)) contacts=\(String(describing: sim.bodies.first?.contactCount))")
         // The impact may crater the dirt, so the voxel can rest at y 3 or 4;
         // what matters is that it is back in the static world in its column.
         var found = false
@@ -109,7 +110,8 @@ final class SimulationTests: XCTestCase {
         let sim = makeSim()
         let stone = MaterialDB.id(forKey: "stone")!
         for y in 4...7 { sim.place(cell: IV3(0, y, 0), material: stone) }
-        for x in -1...1 { sim.place(cell: IV3(x, 8, 0), material: stone) }
+        // Centre first so every platform voxel is supported as it is placed.
+        for x in [0, -1, 1] { sim.place(cell: IV3(x, 8, 0), material: stone) }
         XCTAssertEqual(sim.bodies.count, 0, "tower is anchored while the column stands")
         sim.applyEdit((4...7).map { (cell: IV3(0, $0, 0), mat: 0 as UInt16, comp: nil as Component?) })
         XCTAssertEqual(sim.bodies.count, 1, "platform detaches when the column is removed")
@@ -177,7 +179,7 @@ final class SystemsTests: XCTestCase {
         let ice = MaterialDB.id(forKey: "ice")!
         let water = MaterialDB.id(forKey: "water")!
         sim.place(cell: IV3(5, 4, 5), material: ice)
-        sim.world.setTemperature(at: IV3(5, 4, 5), 500)
+        sim.world.setTemperature(at: IV3(5, 4, 5), 320)
         step(sim, seconds: 1.5)
         XCTAssertEqual(sim.world.get(IV3(5, 4, 5)), water, "hot ice becomes water")
     }

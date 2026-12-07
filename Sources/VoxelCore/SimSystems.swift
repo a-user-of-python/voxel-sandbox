@@ -17,9 +17,9 @@ extension Simulation {
                 registerFluidInterest(at: World.cell(at: b.worldCentre(of: local)))
             }
         }
-        FluidsSystem.tick(sim: self, dt: dt)
         ThermalSystem.tick(sim: self, dt: dt)
         ChemistrySystem.tick(sim: self, dt: dt)
+        FluidsSystem.tick(sim: self, dt: dt)
         ElectricSystem.tick(sim: self, dt: dt)
         tickBlastCharges(dt: dt)
         tickComponentHeat(dt: dt)
@@ -532,8 +532,21 @@ public enum FluidsSystem {
                 for d in IV3.dirs6 { stillActive.insert(cell + d) }
             }
         }
-        // Evaporation for very hot liquids handled by thermal phase changes.
-        sim.fluidInterest = stillActive
+        // Prune only settled interior fluid cells. Interface cells (next to
+        // a different material) stay active so chemistry keeps working on
+        // resting fluids, and cells carrying state (heat, burning) stay for
+        // the thermal system.
+        var retained = stillActive
+        for cell in cells {
+            if retained.contains(cell) { continue }
+            if sim.world.states[cell] != nil { retained.insert(cell); continue }
+            let m = sim.world.get(cell)
+            for d in IV3.dirs6 where sim.world.get(cell + d) != m {
+                retained.insert(cell)
+                break
+            }
+        }
+        sim.fluidInterest = retained
     }
 
     static func canFlowInto(_ sim: Simulation, _ cell: IV3, mat: UInt16) -> Bool {
