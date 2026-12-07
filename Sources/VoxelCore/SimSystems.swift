@@ -36,7 +36,7 @@ extension Simulation {
             applyEdit([(cell, 0, nil)])
             DamageSystem.blast(self, centre: World.centre(of: cell),
                                radius: 1.5, powerKJ: comp?.charge ?? 120)
-            events.log(time: time, kind: .blast, message: "Blast charge detonated"))
+            events.log(time: time, kind: .blast, message: "Blast charge detonated")
         }
         // Charges inside bodies.
         var bodyTriggers: [(Body, IV3)] = []
@@ -72,7 +72,7 @@ extension Simulation {
                     c.on = false
                     c.health = 0
                     b.components[local] = c
-                    events.log(time: time, kind: .engineFailure, message: "\(comp.kind.displayName) overheated and failed"))
+                    events.log(time: time, kind: .engineFailure, message: "\(comp.kind.displayName) overheated and failed")
                     particles.spawnEffect(kind: .smoke, at: b.worldCentre(of: local), count: 6, color: (0.4, 0.4, 0.4), rng: &rng, speed: 1.5)
                 }
             }
@@ -167,9 +167,9 @@ public enum VehicleSystem {
                     let pitchAxis = body.orientation.rotate(V3(1, 0, 0))
                     let yawAxis = body.orientation.rotate(V3(0, 1, 0))
                     let rollAxis = body.orientation.rotate(V3(0, 0, 1))
-                    body.applyTorqueWorld(pitchAxis * (input.pitch * authority * body.mass))
-                    body.applyTorqueWorld(yawAxis * (input.yaw * authority * body.mass))
-                    body.applyTorqueWorld(rollAxis * (input.roll * authority * body.mass))
+                    body.applyTorqueWorld(pitchAxis * (input.pitch * authority * body.mass), dt: dt)
+                    body.applyTorqueWorld(yawAxis * (input.yaw * authority * body.mass), dt: dt)
+                    body.applyTorqueWorld(rollAxis * (input.roll * authority * body.mass), dt: dt)
                 }
             default:
                 break
@@ -178,13 +178,13 @@ public enum VehicleSystem {
         // Steering torque from input on grounded vehicles.
         if abs(input.steer) > 0.01 && body.wheelContact {
             let yawAxis = body.orientation.rotate(V3(0, 1, 0))
-            body.applyTorqueWorld(yawAxis * (-input.steer * body.mass * 1.2))
+            body.applyTorqueWorld(yawAxis * (-input.steer * body.mass * 1.2), dt: dt)
         }
         // Passive stability: wings damp roll toward level when flying.
         if body.components.values.contains(where: { $0.kind == .wing }) && body.velocity.length > 4 {
             let worldUp = V3(0, 1, 0)
             let axis = up.cross(worldUp)
-            body.applyTorqueWorld(axis * (body.mass * 0.15))
+            body.applyTorqueWorld(axis * (body.mass * 0.15), dt: dt)
         }
     }
 }
@@ -317,31 +317,23 @@ public enum ThermalSystem {
                            current: UInt16) -> Transition? {
         let phase: Phase = st.phaseOverride == 1 ? .liquid : (st.phaseOverride == 2 ? .gas : def.phase)
         if let bp = def.boilingPoint, t >= bp, phase != .gas {
-            if let key = def.boilProductKey {
-                let id = MaterialDB.id(forKey: key)
-                if id != 0 && id != current { return .material(id) }
-            }
+            if let key = def.boilProductKey, let id = MaterialDB.id(forKey: key),
+               id != 0 && id != current { return .material(id) }
             return .override(2)
         }
         if let mp = def.meltingPoint, t >= mp, phase == .solid {
-            if let key = def.meltProductKey {
-                let id = MaterialDB.id(forKey: key)
-                if id != 0 && id != current { return .material(id) }
-            }
+            if let key = def.meltProductKey, let id = MaterialDB.id(forKey: key),
+               id != 0 && id != current { return .material(id) }
             return .override(1)
         }
         if let mp = def.meltingPoint, t <= mp - 5, phase == .liquid {
-            if let key = def.freezeProductKey {
-                let id = MaterialDB.id(forKey: key)
-                if id != 0 && id != current { return .material(id) }
-            }
+            if let key = def.freezeProductKey, let id = MaterialDB.id(forKey: key),
+               id != 0 && id != current { return .material(id) }
             return .override(0)
         }
         if let bp = def.boilingPoint, t <= bp - 5, phase == .gas {
-            if let key = def.condenseProductKey {
-                let id = MaterialDB.id(forKey: key)
-                if id != 0 && id != current { return .material(id) }
-            }
+            if let key = def.condenseProductKey, let id = MaterialDB.id(forKey: key),
+               id != 0 && id != current { return .material(id) }
             return .override(0)
         }
         return nil
@@ -349,7 +341,7 @@ public enum ThermalSystem {
 
     static func burnDuration(_ def: MaterialDef) -> Float { 4 + def.flammability * 10 }
     static func burnoutProduct(_ def: MaterialDef) -> UInt16 {
-        def.flammability >= 0.3 ? MaterialDB.id(forKey: "charcoal") : 0
+        def.flammability >= 0.3 ? (MaterialDB.id(forKey: "charcoal") ?? 0) : 0
     }
 
     public static func tick(sim: Simulation, dt: Float) {
@@ -726,7 +718,7 @@ extension Simulation {
             case .toggleSwitch, .lamp, .thruster, .motor, .propeller:
                 comp.on.toggle()
                 body.components[local] = comp
-                events.log(time: time, kind: .info, message: "\(comp.kind.displayName) \(comp.on ? "on" : "off")"))
+                events.log(time: time, kind: .info, message: "\(comp.kind.displayName) \(comp.on ? "on" : "off")")
             case .blaster, .cannon:
                 fireWeapon(from: body, at: local, comp: comp)
             case .blastCharge:

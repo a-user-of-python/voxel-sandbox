@@ -106,7 +106,7 @@ struct GameView: View {
                 }
                 .buttonStyle(.bordered)
                 ForEach(quickKeys, id: \.self) { key in
-                    let id = MaterialDB.id(forKey: key)
+                    let id = MaterialDB.id(forKey: key)!
                     let def = MaterialDB.def(id)
                     Button {
                         controller.selectedMaterial = id

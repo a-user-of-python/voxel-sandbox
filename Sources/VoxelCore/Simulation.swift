@@ -56,6 +56,8 @@ public final class Simulation {
     public var projectiles: [Projectile] = []
     public var events = EventLog()
     public var pendingSounds: [SoundEvent] = []
+    /// Cells the fluid/thermal/chemistry systems keep active.
+    public var fluidInterest: Set<IV3> = []
 
     public var time: Float = 0
     public var rng = SeededRNG(seed: 0xC0FFEE)

@@ -67,7 +67,7 @@ extension Simulation {
             case "primary": mat = primary
             case "secondary": mat = secondary
             case "accent": mat = accent
-            default: mat = MaterialDB.id(forKey: e.materialKey)
+            default: mat = MaterialDB.id(forKey: e.materialKey) ?? 0
             }
             if mat == 0 { continue }
             var comp = e.component

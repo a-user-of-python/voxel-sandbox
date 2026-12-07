@@ -58,7 +58,7 @@ struct Stats {
 final class GameController: ObservableObject {
     @Published var sim: Simulation
     @Published var tool: Tool = .place
-    @Published var selectedMaterial: UInt16 = MaterialDB.id(forKey: "wood")
+    @Published var selectedMaterial: UInt16 = MaterialDB.id(forKey: "wood")!
     @Published var componentKind: ComponentKind? = nil
     @Published var componentFacing: Direction = .posZ
     @Published var componentPower: Float = 2000
@@ -229,9 +229,9 @@ final class GameController: ObservableObject {
             }
         case .stamp:
             let origin = hit.placeWorldCell ?? worldCell
-            let alu = MaterialDB.id(forKey: "el_al")
-            let steel = MaterialDB.id(forKey: "steel")
-            let rubber = MaterialDB.id(forKey: "rubber")
+            let alu = MaterialDB.id(forKey: "el_al")!
+            let steel = MaterialDB.id(forKey: "steel")!
+            let rubber = MaterialDB.id(forKey: "rubber")!
             let primary = selectedMaterial != 0 ? selectedMaterial : alu
             sim.stamp(selectedBlueprint, at: origin, yaw: stampYaw,
                       primary: primary, secondary: steel, accent: rubber)

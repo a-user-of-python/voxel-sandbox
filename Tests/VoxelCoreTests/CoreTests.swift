@@ -27,22 +27,22 @@ final class MaterialTests: XCTestCase {
             }
         }
         // Grounded spot checks (standard reference values).
-        let fe = MaterialDB.def(MaterialDB.id(forKey: "el_fe"))
+        let fe = MaterialDB.def(MaterialDB.id(forKey: "el_fe")!)
         XCTAssertEqual(fe.density, 7870, accuracy: 60)
-        let water = MaterialDB.def(MaterialDB.id(forKey: "water"))
+        let water = MaterialDB.def(MaterialDB.id(forKey: "water")!)
         XCTAssertEqual(water.density, 1000, accuracy: 30)
         XCTAssertEqual(water.phase, .liquid)
     }
 
     func testPhaseLinks() {
-        let ice = MaterialDB.def(MaterialDB.id(forKey: "ice"))
+        let ice = MaterialDB.def(MaterialDB.id(forKey: "ice")!)
         XCTAssertEqual(ice.meltProductKey, "water")
-        let water = MaterialDB.def(MaterialDB.id(forKey: "water"))
+        let water = MaterialDB.def(MaterialDB.id(forKey: "water")!)
         XCTAssertEqual(water.freezeProductKey, "ice")
         XCTAssertEqual(water.boilProductKey, "steam")
-        let steam = MaterialDB.def(MaterialDB.id(forKey: "steam"))
+        let steam = MaterialDB.def(MaterialDB.id(forKey: "steam")!)
         XCTAssertEqual(steam.condenseProductKey, "water")
-        let bedrock = MaterialDB.def(MaterialDB.id(forKey: "bedrock"))
+        let bedrock = MaterialDB.def(MaterialDB.id(forKey: "bedrock")!)
         XCTAssertGreaterThanOrEqual(bedrock.toughness, 1e6, "bedrock must be unfracturable")
     }
 }
@@ -50,7 +50,7 @@ final class MaterialTests: XCTestCase {
 final class WorldTests: XCTestCase {
     func testSetGetNegativeCoords() {
         let w = World()
-        let steel = MaterialDB.id(forKey: "steel")
+        let steel = MaterialDB.id(forKey: "steel")!
         XCTAssertTrue(w.set(IV3(-40, 7, -3), steel))
         XCTAssertEqual(w.get(IV3(-40, 7, -3)), steel)
         XCTAssertEqual(w.get(IV3(-41, 7, -3)), 0)
@@ -92,7 +92,7 @@ final class SimulationTests: XCTestCase {
 
     func testPlacedFloatingVoxelFallsAndDocks() {
         let sim = makeSim()
-        let steel = MaterialDB.id(forKey: "steel")
+        let steel = MaterialDB.id(forKey: "steel")!
         sim.place(cell: IV3(3, 15, 3), material: steel)
         XCTAssertEqual(sim.bodies.count, 1, "unsupported voxel becomes a body")
         step(sim, seconds: 4)
@@ -102,7 +102,7 @@ final class SimulationTests: XCTestCase {
 
     func testRemovingSupportDropsPlatform() {
         let sim = makeSim()
-        let stone = MaterialDB.id(forKey: "stone")
+        let stone = MaterialDB.id(forKey: "stone")!
         for y in 4...7 { sim.place(cell: IV3(0, y, 0), material: stone) }
         for x in -1...1 { sim.place(cell: IV3(x, 8, 0), material: stone) }
         XCTAssertEqual(sim.bodies.count, 0, "tower is anchored while the column stands")
@@ -117,7 +117,7 @@ final class SimulationTests: XCTestCase {
 
     func testImpactFracturesWood() {
         let sim = makeSim()
-        let wood = MaterialDB.id(forKey: "wood")
+        let wood = MaterialDB.id(forKey: "wood")!
         sim.place(cell: IV3(5, 4, 5), material: wood)
         let broke = DamageSystem.impactWorld(sim, cell: IV3(5, 4, 5), energyKJ: 5000,
                                              soundAt: World.centre(of: IV3(5, 4, 5)))
@@ -135,7 +135,7 @@ final class SimulationTests: XCTestCase {
 
     func testUndoRedo() {
         let sim = makeSim()
-        let wood = MaterialDB.id(forKey: "wood")
+        let wood = MaterialDB.id(forKey: "wood")!
         sim.place(cell: IV3(8, 4, 8), material: wood)
         XCTAssertEqual(sim.world.get(IV3(8, 4, 8)), wood)
         sim.undo()
@@ -154,7 +154,7 @@ final class SystemsTests: XCTestCase {
 
     /// Stone walls around (5,4,5) so fluids cannot wander off between ticks.
     private func boxed(_ sim: Simulation) {
-        let stone = MaterialDB.id(forKey: "stone")
+        let stone = MaterialDB.id(forKey: "stone")!
         for c in [IV3(4, 4, 5), IV3(6, 4, 5), IV3(5, 4, 4), IV3(5, 4, 6)] {
             sim.place(cell: c, material: stone)
         }
@@ -163,8 +163,8 @@ final class SystemsTests: XCTestCase {
     func testIceMeltsWhenHot() {
         let sim = makeSim()
         boxed(sim)
-        let ice = MaterialDB.id(forKey: "ice")
-        let water = MaterialDB.id(forKey: "water")
+        let ice = MaterialDB.id(forKey: "ice")!
+        let water = MaterialDB.id(forKey: "water")!
         sim.place(cell: IV3(5, 4, 5), material: ice)
         sim.world.setTemperature(at: IV3(5, 4, 5), 500)
         step(sim, seconds: 1.5)
@@ -174,8 +174,8 @@ final class SystemsTests: XCTestCase {
     func testWaterFreezesWhenCold() {
         let sim = makeSim()
         boxed(sim)
-        let ice = MaterialDB.id(forKey: "ice")
-        let water = MaterialDB.id(forKey: "water")
+        let ice = MaterialDB.id(forKey: "ice")!
+        let water = MaterialDB.id(forKey: "water")!
         sim.place(cell: IV3(5, 4, 5), material: water)
         sim.world.setTemperature(at: IV3(5, 4, 5), 200)
         step(sim, seconds: 1.5)
@@ -184,9 +184,9 @@ final class SystemsTests: XCTestCase {
 
     func testSodiumWaterReaction() {
         let sim = makeSim()
-        let stone = MaterialDB.id(forKey: "stone")
-        let sodium = MaterialDB.id(forKey: "el_na")
-        let water = MaterialDB.id(forKey: "water")
+        let stone = MaterialDB.id(forKey: "stone")!
+        let sodium = MaterialDB.id(forKey: "el_na")!
+        let water = MaterialDB.id(forKey: "water")!
         // Box the water in so the fluid sim cannot spread it away.
         sim.place(cell: IV3(11, 4, 10), material: water)
         sim.place(cell: IV3(12, 4, 10), material: stone)
@@ -202,7 +202,7 @@ final class SystemsTests: XCTestCase {
 
     func testBatteryNetworkPowersBody() {
         let sim = makeSim()
-        let steel = MaterialDB.id(forKey: "steel")
+        let steel = MaterialDB.id(forKey: "steel")!
         var battery = Component(kind: .battery); battery.power = 3000; battery.charge = 100
         var thruster = Component(kind: .thruster); thruster.power = 2000; thruster.on = true
         let body = Body(id: 900,
@@ -216,7 +216,7 @@ final class SystemsTests: XCTestCase {
 
     func testUnpoweredBodyHasNoPower() {
         let sim = makeSim()
-        let wood = MaterialDB.id(forKey: "wood")
+        let wood = MaterialDB.id(forKey: "wood")!
         var thruster = Component(kind: .thruster); thruster.power = 2000; thruster.on = true
         let body = Body(id: 901, voxels: [IV3(0, 0, 0): wood],
                         components: [IV3(0, 0, 0): thruster],
@@ -228,7 +228,7 @@ final class SystemsTests: XCTestCase {
 
     func testSaveRoundTrip() throws {
         let sim = makeSim()
-        let steel = MaterialDB.id(forKey: "steel")
+        let steel = MaterialDB.id(forKey: "steel")!
         sim.place(cell: IV3(2, 4, 2), material: steel)
         sim.place(cell: IV3(2, 5, 2), material: steel)
         sim.place(cell: IV3(9, 15, 9), material: steel) // floating -> body
@@ -244,9 +244,9 @@ final class SystemsTests: XCTestCase {
 
     func testCarBlueprintStamps() {
         let sim = makeSim()
-        let alu = MaterialDB.id(forKey: "el_al")
-        let steel = MaterialDB.id(forKey: "steel")
-        let rubber = MaterialDB.id(forKey: "rubber")
+        let alu = MaterialDB.id(forKey: "el_al")!
+        let steel = MaterialDB.id(forKey: "steel")!
+        let rubber = MaterialDB.id(forKey: "rubber")!
         sim.stamp(Prebuilts.car, at: IV3(-1, 4, -2), yaw: 0,
                   primary: alu, secondary: steel, accent: rubber)
         let kinds = Set(sim.worldComponents.values.map { $0.kind })
