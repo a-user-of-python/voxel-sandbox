@@ -112,6 +112,9 @@ public final class Simulation {
             supportDirty = true
             supportSeeds += record.map { $0.cell }
             wakeBodiesNear(record.map { $0.cell })
+            // Edits resolve support immediately (placing into thin air or
+            // cutting a support detaches right away, not on the next frame).
+            recheckSupport()
         }
     }
 
@@ -623,6 +626,9 @@ public final class Simulation {
         let mEff = b.mass / Float(max(1, contacts.count))
         var maxPush = V3.zero
         for c in contacts {
+            // An earlier contact in this same pass may have fractured this
+            // world cell away; the contact is then stale — skip it.
+            if world.get(c.worldCell) == 0 { continue }
             if let comp = b.components[c.bodyVoxel], comp.kind == .wheel, c.normal.y > 0.4 {
                 b.wheelContact = true
             }
