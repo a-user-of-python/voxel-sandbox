@@ -1,0 +1,49 @@
+name: Build Voxel Sandbox
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    # Standard free-tier runner only (never larger/paid runners).
+    runs-on: macos-26
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Run core unit tests (host)
+        run: swift test
+
+      - name: Build and archive the app (unsigned)
+        run: |
+          xcodebuild archive \
+            -project VoxelSandbox.xcodeproj \
+            -scheme VoxelSandbox \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/VoxelSandbox.xcarchive" \
+            CODE_SIGNING_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package the unsigned IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$RUNNER_TEMP/VoxelSandbox.xcarchive/Products/Applications/VoxelSandbox.app" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry VoxelSandbox-unsigned.ipa Payload
+          ls -lh VoxelSandbox-unsigned.ipa
+
+      - name: Upload the IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxelSandbox-unsigned-ipa
+          path: ${{ runner.temp }}/VoxelSandbox-unsigned.ipa
+          if-no-files-found: error
