@@ -537,9 +537,19 @@ public final class Simulation {
         stepProjectiles(dt)
         particles.step(dt: dt, world: world) { [weak self] p in
             guard let self = self else { return }
-            // Settled debris deposits as a voxel if its cell is free.
+            // Settled debris deposits as a voxel if its cell is free — and
+            // not inside a dynamic body (a voxel materialising inside a
+            // resting body wedges it into the floor; found by CI trace).
             let cell = World.cell(at: p.position + V3(0, World.voxelSize * 0.6, 0))
-            if self.world.get(cell) == 0 && p.material != 0 {
+            let cellCentre = World.centre(of: cell)
+            let insideBody = self.bodies.contains { b in
+                let (lo, hi) = b.worldAABB
+                let m = World.voxelSize * 0.55
+                return cellCentre.x > lo.x - m && cellCentre.x < hi.x + m
+                    && cellCentre.y > lo.y - m && cellCentre.y < hi.y + m
+                    && cellCentre.z > lo.z - m && cellCentre.z < hi.z + m
+            }
+            if !insideBody && self.world.get(cell) == 0 && p.material != 0 {
                 self.world.set(cell, p.material)
                 self.supportDirty = true
                 self.supportSeeds.append(cell)
@@ -601,6 +611,7 @@ public final class Simulation {
                         if !world.isSolid(at: sc) { continue }
                         let cc = World.centre(of: sc)
                         let delta = wc - cc
+                        if delta.lengthSquared < 0.0001 { continue } // coincident centres: no valid normal
                         let overlap = V3(World.voxelSize - abs(delta.x),
                                          World.voxelSize - abs(delta.y),
                                          World.voxelSize - abs(delta.z))
