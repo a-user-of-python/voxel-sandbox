@@ -98,6 +98,7 @@ e(f'\t\t{proj_uuid} = {{isa = PBXProject; attributes = {{TargetAttributes = {{{t
 PROJ_SETTINGS = 'ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;'
 TARGET_SETTINGS = ('CODE_SIGN_IDENTITY = ""; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; '
                    'INFOPLIST_FILE = App/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; '
+                   'SDKROOT = iphoneos; SUPPORTED_PLATFORMS = iphoneos; '
                    'LD_RUNPATH_SEARCH_PATHS = ("@executable_path/Frameworks"); MARKETING_VERSION = 1.0; '
                    'PRODUCT_BUNDLE_IDENTIFIER = com.user.voxelsandbox; PRODUCT_NAME = "$(TARGET_NAME)"; '
                    'SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";')
