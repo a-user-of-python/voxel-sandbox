@@ -180,9 +180,13 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var fpsFrames = 0
 
     init(mtkView: MTKView) {
-        device = mtkView.device ?? MTLCreateSystemDefaultDevice()!
-        queue = device.makeCommandQueue()!
-        let lib = device.makeDefaultLibrary()!
+        // Work through a local device handle: touching self.device inside
+        // the nested pipeline builder would count as using self before
+        // super.init(), which Swift forbids.
+        let dev = mtkView.device ?? MTLCreateSystemDefaultDevice()!
+        device = dev
+        queue = dev.makeCommandQueue()!
+        let lib = dev.makeDefaultLibrary()!
 
         func makePipeline(vertex: String, blending: Bool) -> MTLRenderPipelineState {
             let desc = MTLRenderPipelineDescriptor()
