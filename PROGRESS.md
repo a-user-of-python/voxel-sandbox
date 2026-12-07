@@ -91,11 +91,23 @@ approximations; they are listed plainly below rather than hidden.
 - **Building on moving bodies** is not supported in v1.0 (edits target
   the static world; bodies can be painted/removed/inspected).
 
+## Build status
+
+- GitHub Actions run 47937721369 (2026-12-07) is fully green: all 20
+  core unit tests pass, the unsigned archive builds, and the IPA
+  artifact (`VoxelSandbox-unsigned-ipa`) was produced and verified
+  (bundle `com.user.voxelsandbox`, version 1.0).
+- Getting there took a long build→fix loop: physics bugs found by the
+  tests (runaway crack propagation, debris depositing inside resting
+  bodies, chemistry/fluid tick ordering), Swift 6 concurrency fixes in
+  the app layer, and project/Info.plist fixes for archiving. Several
+  runs were also cancelled on GitHub's side while queued for a macOS
+  runner; re-dispatching eventually got a runner.
+
 ## Known risks / unverified
 
-- CI is the first compiler this code has met (no local Xcode); expect
-  the build→fix loop to shake out issues.
-- Docking tolerance (0.09 m) and sleep thresholds are tuned by reasoning,
+- CI is the first compiler this code has met (no local Xcode).
+- Docking tolerance (0.15 m) and sleep thresholds are tuned by reasoning,
   not device testing.
 - Performance on a real iPad is unmeasured; large worlds may exceed the
   fluid/thermal per-tick caps (20k cells) and slow down gracefully.
