@@ -111,7 +111,7 @@ final class GameController: ObservableObject {
         let physStart = CACurrentMediaTime()
         while accumulator >= step && steps < 5 {
             applyControl()
-            sim.step(step)
+            sim.step(dt: step)
             accumulator -= step
             steps += 1
         }
@@ -161,7 +161,7 @@ final class GameController: ObservableObject {
         stats.fps = fps
         stats.frameMs = frameMs
         stats.chunks = sim.world.chunks.count
-        stats.voxels = sim.world.voxelCount + sim.bodies.reduce(0) { $0 + $1.voxels.count }
+        stats.voxels = sim.world.totalVoxels + sim.bodies.reduce(0) { $0 + $1.voxels.count }
         stats.bodies = sim.bodies.count
         stats.particles = sim.particles.count
     }

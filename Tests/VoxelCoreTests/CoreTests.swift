@@ -54,7 +54,7 @@ final class WorldTests: XCTestCase {
         XCTAssertTrue(w.set(IV3(-40, 7, -3), steel))
         XCTAssertEqual(w.get(IV3(-40, 7, -3)), steel)
         XCTAssertEqual(w.get(IV3(-41, 7, -3)), 0)
-        XCTAssertEqual(w.voxelCount, 1)
+        XCTAssertEqual(w.totalVoxels, 1)
     }
 
     func testFlatWorld() {
@@ -87,7 +87,7 @@ final class SimulationTests: XCTestCase {
     private func makeSim() -> Simulation { Simulation(world: World.makeFlat()) }
     private func step(_ sim: Simulation, seconds: Float) {
         var t: Float = 0
-        while t < seconds { sim.step(1.0 / 60.0); t += 1.0 / 60.0 }
+        while t < seconds { sim.step(dt: 1.0 / 60.0); t += 1.0 / 60.0 }
     }
 
     func testPlacedFloatingVoxelFallsAndDocks() {
@@ -127,9 +127,9 @@ final class SimulationTests: XCTestCase {
 
     func testBlastCratersButSparesBedrock() {
         let sim = makeSim()
-        let before = sim.world.voxelCount
+        let before = sim.world.totalVoxels
         DamageSystem.blast(sim, centre: V3(0, 2.2, 0), radius: 1.6, powerKJ: 20000)
-        XCTAssertLessThan(sim.world.voxelCount, before, "blast removes ground voxels")
+        XCTAssertLessThan(sim.world.totalVoxels, before, "blast removes ground voxels")
         XCTAssertNotEqual(sim.world.get(IV3(0, 0, 0)), 0, "bedrock survives")
     }
 
@@ -149,7 +149,7 @@ final class SystemsTests: XCTestCase {
     private func makeSim() -> Simulation { Simulation(world: World.makeFlat()) }
     private func step(_ sim: Simulation, seconds: Float) {
         var t: Float = 0
-        while t < seconds { sim.step(1.0 / 60.0); t += 1.0 / 60.0 }
+        while t < seconds { sim.step(dt: 1.0 / 60.0); t += 1.0 / 60.0 }
     }
 
     /// Stone walls around (5,4,5) so fluids cannot wander off between ticks.
@@ -239,7 +239,7 @@ final class SystemsTests: XCTestCase {
         sim2.loadSave(loaded)
         XCTAssertEqual(sim2.world.get(IV3(2, 5, 2)), steel)
         XCTAssertEqual(sim2.bodies.count, 1)
-        XCTAssertEqual(sim2.world.voxelCount, sim.world.voxelCount)
+        XCTAssertEqual(sim2.world.totalVoxels, sim.world.totalVoxels)
     }
 
     func testCarBlueprintStamps() {
