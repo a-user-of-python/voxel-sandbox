@@ -93,6 +93,14 @@ public final class ParticleSystem {
                 let cell = World.cell(at: p.position)
                 if world.get(cell) != 0 || p.position.y < World.voxelSize * 0.5 {
                     // Resting on something: friction, then maybe deposit.
+                    // A particle that entered a solid cell rests ON TOP of
+                    // it — without this snap it kept sinking a little each
+                    // step and its deposit cell stayed inside the ground,
+                    // so settled debris never re-formed voxels (found by
+                    // the blast acceptance test).
+                    if world.get(cell) != 0 {
+                        p.position.y = max(p.position.y, Float(cell.y + 1) * World.voxelSize)
+                    }
                     p.position.y = max(p.position.y, World.voxelSize * 0.5)
                     p.velocity = p.velocity * 0.6
                     if p.velocity.length < 0.4 {
