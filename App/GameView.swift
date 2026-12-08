@@ -1,13 +1,17 @@
 import SwiftUI
 
+/// All sheets flow through ONE `.sheet(item:)` — v1.0 stacked five
+/// `.sheet(isPresented:)` modifiers on the same view, which made
+/// presentation unreliable (only one could ever present). That is a
+/// large part of why components, blueprints and settings "didn't work".
+enum AppSheet: Identifiable {
+    case materials, blueprints, events, settings, components, scenarios, copyName
+    var id: Int { hashValue }
+}
+
 struct GameView: View {
     @StateObject var controller = GameController()
-    @State private var showMaterials = false
-    @State private var showBlueprints = false
-    @State private var showEvents = false
-    @State private var showSettings = false
-    @State private var showComponents = false
-    @State private var blueprintName = ""
+    @State private var activeSheet: AppSheet? = nil
     @Environment(\.scenePhase) private var scenePhase
 
     private let quickKeys = ["wood", "stone", "steel", "el_al", "glass", "concrete",
@@ -24,20 +28,99 @@ struct GameView: View {
                 Spacer()
                 if let notice = controller.notice { noticeBar(notice) }
                 if controller.possessedBodyId != nil { vehiclePanel }
+                if controller.tool == .paste && controller.ghostOrigin != nil { pasteBar }
+                if controller.tool == .copy && controller.copyCornerA != nil { copyHintBar }
                 quickMaterials
                 toolBar
             }
             .padding(8)
+            if controller.usesPlayerView { playerOverlay }
             if let info = controller.inspected { inspectorCard(info) }
         }
-        .sheet(isPresented: $showMaterials) { MaterialBrowser(controller: controller) }
-        .sheet(isPresented: $showBlueprints) { blueprintSheet }
-        .sheet(isPresented: $showEvents) { eventsSheet }
-        .sheet(isPresented: $showSettings) { settingsSheet }
-        .sheet(isPresented: $showComponents) { componentSheet }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .materials: MaterialBrowser(controller: controller)
+            case .blueprints: designsSheet
+            case .events: eventsSheet
+            case .settings: settingsSheet
+            case .components: componentSheet
+            case .scenarios: scenariosSheet
+            case .copyName: CopyNameSheet(controller: controller)
+            }
+        }
+        .onChange(of: controller.copyReadyToName) { _, ready in
+            if ready { activeSheet = .copyName }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { controller.saveWorldOnBackground() }
         }
+    }
+
+    // MARK: - Player overlay (joystick, jump, crosshair)
+
+    private var playerOverlay: some View {
+        ZStack {
+            // Crosshair.
+            Image(systemName: "plus")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.white)
+                .shadow(color: .black, radius: 2)
+            // Joystick bottom-left, jump/sprint bottom-right — both sit
+            // above the toolbars.
+            VStack {
+                Spacer()
+                HStack(alignment: .bottom) {
+                    joystick
+                    Spacer()
+                    VStack(spacing: 10) {
+                        Button {
+                            controller.sprintOn.toggle()
+                        } label: {
+                            Text(controller.sprintOn ? "SPRINTING" : "Sprint")
+                                .font(.footnote.bold())
+                                .frame(minWidth: 76, minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(controller.sprintOn ? .accentColor : .secondary)
+                        Text("JUMP")
+                            .font(.headline)
+                            .frame(width: 76, height: 76)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().stroke(.white.opacity(0.5)))
+                            .onLongPressGesture(minimumDuration: 0.05, pressing: { pressing in
+                                controller.jumpHeld = pressing
+                            }, perform: {})
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 168)
+            }
+        }
+    }
+
+    private var joystick: some View {
+        let knob = controller.moveVec
+        return ZStack {
+            Circle()
+                .fill(.ultraThinMaterial)
+                .frame(width: 124, height: 124)
+                .overlay(Circle().stroke(.white.opacity(0.5)))
+            Circle()
+                .fill(Color.white.opacity(0.75))
+                .frame(width: 52, height: 52)
+                .offset(x: CGFloat(knob.x) * 34, y: CGFloat(-knob.y) * 34)
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    var m = SIMD2<Float>(Float(v.translation.width) / 46,
+                                         Float(-v.translation.height) / 46)
+                    let len = (m.x * m.x + m.y * m.y).squareRoot()
+                    if len > 1 { m = m / len }
+                    controller.moveVec = m
+                }
+                .onEnded { _ in controller.moveVec = .zero }
+        )
     }
 
     // MARK: - Bars
@@ -55,8 +138,14 @@ struct GameView: View {
             Button { controller.loadWorld() } label: { Label("Load", systemImage: "square.and.arrow.up") }
             Button(role: .destructive) { controller.resetWorld() } label: { Label("Reset", systemImage: "arrow.counterclockwise") }
             Spacer()
-            Button { showEvents = true } label: { Label("Events", systemImage: "list.bullet") }
-            Button { showSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+            Picker("View", selection: $controller.cameraMode) {
+                Text("Player").tag(CameraMode.player)
+                Text("Fly").tag(CameraMode.fly)
+            }
+            .pickerStyle(.segmented)
+            .frame(width: 150)
+            Button { activeSheet = .events } label: { Label("Events", systemImage: "list.bullet") }
+            Button { activeSheet = .settings } label: { Label("Settings", systemImage: "gearshape") }
         }
         .buttonStyle(.bordered)
         .controlSize(.large)
@@ -66,8 +155,9 @@ struct GameView: View {
     private var diagnostics: some View {
         let s = controller.stats
         return HStack {
-            Text(String(format: "FPS %.0f · frame %.1f ms · physics %.1f ms · chunks %d · voxels %d · bodies %d · particles %d · t=%.0fs",
-                        s.fps, s.frameMs, s.physicsMs, s.chunks, s.voxels, s.bodies, s.particles, controller.sim.time))
+            Text(String(format: "FPS %.0f · frame %.1f ms · physics %.1f ms · slow %.1f ms (chem %.1f) · mem %.0f MB · chunks %d · voxels %d · bodies %d · particles %d · t=%.0fs",
+                        s.fps, s.frameMs, s.physicsMs, s.slowMs, s.chemMs, s.memoryMB,
+                        s.chunks, s.voxels, s.bodies, s.particles, controller.sim.time))
                 .font(.footnote.monospaced())
                 .padding(6)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 8))
@@ -86,22 +176,53 @@ struct GameView: View {
         .foregroundStyle(.black)
     }
 
+    private var pasteBar: some View {
+        HStack(spacing: 10) {
+            Text("Pasting '\(controller.ghostBlueprint?.name ?? "")'")
+                .font(.headline)
+            Spacer()
+            Button("Rotate") { controller.ghostYaw = (controller.ghostYaw + 1) % 4 }
+                .buttonStyle(.bordered)
+            Button("Cancel") { controller.cancelPaste() }
+                .buttonStyle(.bordered)
+            Button("Place it") { controller.confirmPaste() }
+                .buttonStyle(.borderedProminent)
+        }
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var copyHintBar: some View {
+        HStack {
+            Text("Copy: first corner set — tap the opposite corner of the area.")
+            Spacer()
+            Button("Cancel") { controller.cancelCopy() }
+        }
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+    }
+
     private var quickMaterials: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Button { showMaterials = true } label: {
+                Button { activeSheet = .materials } label: {
                     Label("All materials", systemImage: "magnifyingglass")
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.borderedProminent)
-                Button { showComponents = true } label: {
+                Button { activeSheet = .components } label: {
                     Label(controller.componentKind?.displayName ?? "Component: none",
                           systemImage: "cpu")
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered)
-                Button { showBlueprints = true } label: {
-                    Label("Blueprints", systemImage: "square.grid.3x3")
+                Button { activeSheet = .blueprints } label: {
+                    Label("Designs", systemImage: "square.grid.3x3")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+                Button { activeSheet = .scenarios } label: {
+                    Label("Scenarios", systemImage: "flask")
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered)
@@ -110,7 +231,7 @@ struct GameView: View {
                     let def = MaterialDB.def(id)
                     Button {
                         controller.selectedMaterial = id
-                        if controller.tool == .stamp { controller.tool = .place }
+                        if controller.tool == .paste || controller.tool == .copy { controller.tool = .place }
                     } label: {
                         HStack(spacing: 6) {
                             RoundedRectangle(cornerRadius: 4)
@@ -133,20 +254,30 @@ struct GameView: View {
 
     private var toolBar: some View {
         HStack(spacing: 6) {
-            ForEach(Tool.allCases) { t in
-                Button {
-                    controller.tool = t
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: t.symbol)
-                        Text(t.label).font(.caption)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Tool.allCases) { t in
+                        Button {
+                            controller.tool = t
+                            if t == .paste && controller.ghostBlueprint == nil {
+                                activeSheet = .blueprints
+                                controller.notice = "Paste: pick a design first, then tap a surface to preview it."
+                            }
+                            if t == .copy {
+                                controller.notice = "Copy: tap one corner of an area, then the opposite corner."
+                            }
+                        } label: {
+                            VStack(spacing: 2) {
+                                Image(systemName: t.symbol)
+                                Text(t.label).font(.caption)
+                            }
+                            .frame(minWidth: 52, minHeight: 48)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(controller.tool == t ? .accentColor : .secondary)
                     }
-                    .frame(minWidth: 52, minHeight: 48)
                 }
-                .buttonStyle(.bordered)
-                .tint(controller.tool == t ? .accentColor : .secondary)
             }
-            Spacer()
             Button { controller.undoAction() } label: {
                 VStack(spacing: 2) { Image(systemName: "arrow.uturn.backward"); Text("Undo").font(.caption) }
                     .frame(minWidth: 52, minHeight: 48)
@@ -263,15 +394,18 @@ struct GameView: View {
 
     // MARK: - Sheets
 
-    private var blueprintSheet: some View {
+    private var designsSheet: some View {
         NavigationStack {
             List {
-                Section("Prebuilt") {
+                Section {
+                    Text("Two steps: (1) pick a design below — the Paste tool activates; (2) tap a surface in the world to see a ghost preview, then tap Place. To copy something you built, use the Copy tool: tap two opposite corners.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Section("Prebuilt designs") {
                     ForEach(Prebuilts.all, id: \.name) { bp in
                         Button {
-                            controller.selectedBlueprint = bp
-                            controller.tool = .stamp
-                            showBlueprints = false
+                            controller.selectBlueprintForPaste(bp)
+                            activeSheet = nil
                         } label: {
                             HStack {
                                 Text(bp.name)
@@ -282,12 +416,11 @@ struct GameView: View {
                     }
                 }
                 if !controller.userBlueprints.isEmpty {
-                    Section("My blueprints") {
+                    Section("My copied designs") {
                         ForEach(controller.userBlueprints, id: \.name) { bp in
                             Button {
-                                controller.selectedBlueprint = bp
-                                controller.tool = .stamp
-                                showBlueprints = false
+                                controller.selectBlueprintForPaste(bp)
+                                activeSheet = nil
                             } label: {
                                 HStack {
                                     Text(bp.name)
@@ -298,20 +431,43 @@ struct GameView: View {
                         }
                     }
                 }
-                Section("Stamp options") {
-                    Stepper("Rotation: \(controller.stampYaw * 90)°", value: $controller.stampYaw, in: 0...3)
-                    Text("Tap a surface with the Stamp tool to place '\(controller.selectedBlueprint.name)'. The selected material becomes the primary material.")
+                Section("Copy your own") {
+                    Button {
+                        controller.tool = .copy
+                        activeSheet = nil
+                        controller.notice = "Copy: tap one corner of an area, then the opposite corner."
+                    } label: {
+                        Label("Start copying an area", systemImage: "doc.on.doc")
+                    }
+                    Text("Designs are built at 0.25 m per voxel — copies of things built before v1.1 come out at half the physical size they had at 0.5 m.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Section("Capture a design") {
-                    TextField("Blueprint name", text: $blueprintName)
-                    Button("Capture 7×4×7 around the highlighted voxel") {
-                        controller.captureBlueprintAroundHighlight(name: blueprintName)
-                        showBlueprints = false
+            }
+            .navigationTitle("Designs (Copy & Paste)")
+        }
+    }
+
+    private var scenariosSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    Text("Testing-mode presets (§13). Loading one resets the world.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                ForEach(Scenario.allCases) { scenario in
+                    Button {
+                        controller.loadScenario(scenario)
+                        activeSheet = nil
+                    } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(scenario.title).font(.headline)
+                            Text(scenario.detail).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 52)
                     }
                 }
             }
-            .navigationTitle("Blueprints")
+            .navigationTitle("Scenarios")
         }
     }
 
@@ -341,6 +497,26 @@ struct GameView: View {
                     }
                     Toggle("Paused", isOn: $controller.settings.paused)
                 }
+                Section("Controls") {
+                    HStack {
+                        Text("Look sensitivity")
+                        Slider(value: Binding(get: { Double(controller.settings.lookSensitivity) },
+                                              set: { controller.settings.lookSensitivity = Float($0) }),
+                               in: 0.4...2, step: 0.1)
+                        Text(String(format: "%.1f×", controller.settings.lookSensitivity))
+                    }
+                    Toggle("Precision placement (slower, finer control)", isOn: $controller.settings.precisionMode)
+                }
+                Section("Debris cleanup (§12)") {
+                    HStack {
+                        Text("Debris limit")
+                        Slider(value: Binding(get: { Double(controller.settings.debrisCap) },
+                                              set: { controller.settings.debrisCap = Int($0) }),
+                               in: 500...8000, step: 500)
+                        Text("\(controller.settings.debrisCap)")
+                    }
+                    Toggle("Auto-remove debris far from view", isOn: $controller.settings.autoCleanup)
+                }
                 Section("Effects") {
                     Toggle("Particles", isOn: $controller.settings.particlesEnabled)
                     Toggle("Diagnostics overlay", isOn: $controller.settings.showDiagnostics)
@@ -359,7 +535,7 @@ struct GameView: View {
             List {
                 Button {
                     controller.componentKind = nil
-                    showComponents = false
+                    activeSheet = nil
                 } label: {
                     HStack {
                         Text("None — plain voxel")
@@ -367,21 +543,28 @@ struct GameView: View {
                         if controller.componentKind == nil { Image(systemName: "checkmark") }
                     }
                 }
-                ForEach(ComponentKind.allCases, id: \.self) { kind in
-                    Button {
-                        controller.componentKind = kind
-                        controller.tool = .place
-                        showComponents = false
-                    } label: {
-                        HStack {
-                            Text(kind.displayName)
-                            Spacer()
-                            if controller.componentKind == kind { Image(systemName: "checkmark") }
+                Section("Parts (placed with the Place tool)") {
+                    ForEach(ComponentKind.allCases, id: \.self) { kind in
+                        Button {
+                            controller.componentKind = kind
+                            controller.tool = .place
+                            activeSheet = nil
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(kind.displayName)
+                                    Spacer()
+                                    if controller.componentKind == kind { Image(systemName: "checkmark") }
+                                }
+                                Text(componentSubtitle(kind))
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .frame(minHeight: 52)
                         }
                     }
                 }
                 if controller.componentKind != nil {
-                    Section("Placement") {
+                    Section("Placement settings (apply to the next parts you place)") {
                         Picker("Facing", selection: $controller.componentFacing) {
                             Text("Forward (+Z)").tag(Direction.posZ)
                             Text("Back (−Z)").tag(Direction.negZ)
@@ -395,7 +578,7 @@ struct GameView: View {
                             Slider(value: $controller.componentPower, in: 100...12000, step: 100)
                             Text("\(Int(controller.componentPower)) W")
                         }
-                        Text("With a component selected, the Place tool attaches it to the placed voxel. Thruster/propeller facing is the direction it pushes the vehicle.")
+                        Text("The part is built from your currently selected material — steel or aluminium for machines (both conduct power), rubber for wheels. Facing is the direction a thruster/propeller pushes, or the way a weapon fires.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -403,55 +586,91 @@ struct GameView: View {
             .navigationTitle("Components")
         }
     }
+
+    private func componentSubtitle(_ kind: ComponentKind) -> String {
+        switch kind {
+        case .blaster:
+            return "Game tool. Bolt ≈ \(String(format: "%.1f", WeaponSpec.boltEnergyKJ(power: controller.componentPower))) kJ per hit. " + kind.info
+        case .cannon:
+            return "Game tool. Shell ≈ \(Int(WeaponSpec.shellEnergyKJ(power: controller.componentPower))) kJ. " + kind.info
+        case .blastCharge:
+            return "Game tool. Blast ≈ \(Int(WeaponSpec.blastPowerKJ(powerSetting: controller.componentPower))) kJ, radius \(String(format: "%.1f", WeaponSpec.blastRadius)) m. " + kind.info
+        default:
+            return kind.info
+        }
+    }
 }
 
-/// Full material catalog browser with search and categories (spec §13).
+/// Naming sheet for the Copy flow: appears when both corners are picked.
+struct CopyNameSheet: View {
+    @ObservedObject var controller: GameController
+    @State private var name = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Name your copy") {
+                    TextField("Design name", text: $name)
+                    Text("It will appear under Designs → My copied designs, ready to paste.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button("Save copy") {
+                    controller.finishCopy(name: name)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Discard", role: .destructive) {
+                    controller.cancelCopy()
+                    dismiss()
+                }
+            }
+            .navigationTitle("Copy area")
+            .onDisappear {
+                // Swiped away without saving: drop the pending selection.
+                if controller.copyReadyToName { controller.cancelCopy() }
+            }
+        }
+    }
+}
+
+/// Full material catalog browser: ALL 118 elements + ALL compounds,
+/// elements grouped by periodic group, compounds by class, with
+/// full-text search and the property inspector for every entry (§13).
 struct MaterialBrowser: View {
     @ObservedObject var controller: GameController
     @State private var query = ""
     @Environment(\.dismiss) private var dismiss
 
-    private var filtered: [MaterialDef] {
-        MaterialDB.all.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query)
-            || $0.key.localizedCaseInsensitiveContains(query)
-            || $0.formula.localizedCaseInsensitiveContains(query) }
-    }
+    private var results: [MaterialDef] { MaterialDB.search(query) }
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(MaterialCategory.allCases, id: \.self) { cat in
-                    let items = filtered.filter { $0.category == cat }
-                    if !items.isEmpty {
-                        Section(cat.rawValue) {
-                            ForEach(items, id: \.id) { def in
-                                Button {
-                                    controller.selectedMaterial = def.id
-                                    if controller.tool == .stamp { controller.tool = .place }
-                                    dismiss()
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        RoundedRectangle(cornerRadius: 5)
-                                            .fill(Color(red: Double(def.colorR), green: Double(def.colorG), blue: Double(def.colorB)))
-                                            .frame(width: 30, height: 30)
-                                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(.primary.opacity(0.4)))
-                                        VStack(alignment: .leading) {
-                                            Text(def.name)
-                                            Text("\(def.formula) · \(Int(def.density)) kg/m³ · toughness \(String(format: "%.1f", def.toughness)) kJ")
-                                                .font(.footnote).foregroundStyle(.secondary)
-                                        }
-                                        Spacer()
-                                        if controller.selectedMaterial == def.id {
-                                            Image(systemName: "checkmark.circle.fill")
-                                        }
-                                    }
-                                    .frame(minHeight: 48)
-                                }
-                                .swipeActions(edge: .trailing) {
-                                    Button { controller.inspectMaterial(def.id) } label: {
-                                        Label("Info", systemImage: "info.circle")
-                                    }
-                                }
+                if !query.isEmpty {
+                    Section("Results (\(results.count))") {
+                        ForEach(results, id: \.id) { def in row(def) }
+                    }
+                } else {
+                    Section {
+                        Text("The complete catalog: 118 elements + 46 compounds. Tap to build with a material; swipe a row for its full property sheet.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(PeriodicGroup.allCases, id: \.self) { group in
+                        let items = MaterialDB.all.filter {
+                            $0.atomicNumber > 0 && MaterialDB.periodicGroup(of: $0) == group
+                        }
+                        if !items.isEmpty {
+                            Section("\(group.rawValue) (\(items.count))") {
+                                ForEach(items, id: \.id) { def in row(def) }
+                            }
+                        }
+                    }
+                    ForEach(MaterialCategory.allCases, id: \.self) { cat in
+                        let items = MaterialDB.all.filter { $0.atomicNumber == 0 && $0.category == cat }
+                        if !items.isEmpty {
+                            Section("\(cat.rawValue) (\(items.count))") {
+                                ForEach(items, id: \.id) { def in row(def) }
                             }
                         }
                     }
@@ -459,6 +678,36 @@ struct MaterialBrowser: View {
             }
             .navigationTitle("Materials (\(MaterialDB.all.count))")
             .searchable(text: $query, prompt: "Search name, formula, key")
+        }
+    }
+
+    private func row(_ def: MaterialDef) -> some View {
+        Button {
+            controller.selectedMaterial = def.id
+            if controller.tool == .paste || controller.tool == .copy { controller.tool = .place }
+            dismiss()
+        } label: {
+            HStack(spacing: 10) {
+                RoundedRectangle(cornerRadius: 5)
+                    .fill(Color(red: Double(def.colorR), green: Double(def.colorG), blue: Double(def.colorB)))
+                    .frame(width: 30, height: 30)
+                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(.primary.opacity(0.4)))
+                VStack(alignment: .leading) {
+                    Text(def.atomicNumber > 0 ? "\(def.name) (\(def.atomicNumber))" : def.name)
+                    Text("\(def.formula) · \(Int(def.density)) kg/m³ · toughness \(String(format: "%.1f", def.toughness)) kJ · \(def.phase.rawValue)")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if controller.selectedMaterial == def.id {
+                    Image(systemName: "checkmark.circle.fill")
+                }
+            }
+            .frame(minHeight: 48)
+        }
+        .swipeActions(edge: .trailing) {
+            Button { controller.inspectMaterial(def.id) } label: {
+                Label("Info", systemImage: "info.circle")
+            }
         }
     }
 }
