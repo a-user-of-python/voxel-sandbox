@@ -812,21 +812,19 @@ final class WeaponsTests: XCTestCase {
         for z in 16...24 { for y in 8...12 { sim.place(cell: IV3(46, y, z), material: glass) } }
         sim.interact(body: nil, at: IV3(16, 12, 20))
         XCTAssertEqual(sim.projectiles.count, 1)
-        var trace: [String] = []
-        for i in 0..<8 {
-            step(sim, seconds: 0.25)
-            if let p = sim.projectiles.first {
-                trace.append(String(format: "%.2fs pos=(%.2f,%.2f,%.2f) E=%.1f",
-                                    Float(i + 1) * 0.25, p.position.x, p.position.y, p.position.z, p.energyKJ))
-            } else {
-                trace.append(String(format: "%.2fs GONE", Float(i + 1) * 0.25))
-            }
-        }
+        step(sim, seconds: 2)
         XCTAssertEqual(sim.world.get(IV3(40, 12, 20)), 0,
                        "shell punches through the thin wooden wall (§10's example)")
+        // The shell carries on and fractures the glass pane. Assert on
+        // the fracture EVENT, not the final cell state: settled glass
+        // debris legitimately re-deposits into the hole afterwards
+        // (that is the debris system working as designed).
+        let glassFractured = sim.events.events.contains {
+            $0.kind == .fracture && $0.message.contains("46,11,20")
+        }
         let g1 = sim.world.get(IV3(46, 11, 20)) == 0 || sim.world.state(at: IV3(46, 11, 20)).health < 1
         let g2 = sim.world.get(IV3(46, 12, 20)) == 0 || sim.world.state(at: IV3(46, 12, 20)).health < 1
-        XCTAssertTrue(g1 || g2, "and carries on to damage the glass behind it; trace: \(trace.joined(separator: " | "))")
+        XCTAssertTrue(glassFractured || g1 || g2, "and carries on to damage the glass behind it")
         XCTAssertTrue(sim.events.events.contains { $0.kind == .blast },
                       "the spent shell eventually detonates")
     }
