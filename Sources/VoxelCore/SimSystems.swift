@@ -884,7 +884,15 @@ extension Simulation {
                             let cost = DamageSystem.fractureEnergyKJ(def, health: st.health,
                                                                      deformation: st.deformation)
                             if p.energyKJ <= cost * 1.05 { break }
-                            DamageSystem.impactWorld(self, cell: cell, energyKJ: cost * 1.15 + 0.01,
+                            // Pay the fracture cost, grossed up for the
+                            // deformation split: impactWorld diverts a
+                            // share of any hit into denting, so a bare
+                            // `cost` of energy does NOT quite fracture —
+                            // without this the shell detonated on thin
+                            // wood instead of punching through.
+                            let deformShare = (1 - def.brittleness) * 0.55
+                            let needed = cost / max(0.2, 1 - deformShare) * 1.1
+                            DamageSystem.impactWorld(self, cell: cell, energyKJ: needed,
                                                      soundAt: pos)
                             p.energyKJ -= cost
                             guardCount += 1
@@ -918,7 +926,11 @@ extension Simulation {
                             let cost = DamageSystem.fractureEnergyKJ(def, health: st.health,
                                                                      deformation: st.deformation)
                             if p.energyKJ <= cost * 1.05 { break }
-                            DamageSystem.impactBody(self, body: b, local: lc, energyKJ: cost * 1.15 + 0.01,
+                            // Same deformation-split gross-up as the
+                            // world branch above.
+                            let deformShare = (1 - def.brittleness) * 0.55
+                            let needed = cost / max(0.2, 1 - deformShare) * 1.1
+                            DamageSystem.impactBody(self, body: b, local: lc, energyKJ: needed,
                                                     soundAt: pos)
                             p.energyKJ -= cost
                             guardCount += 1
