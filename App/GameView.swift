@@ -36,6 +36,7 @@ struct GameView: View {
             .padding(8)
             if controller.usesPlayerView { playerOverlay }
             if let info = controller.inspected { inspectorCard(info) }
+            if controller.showHelp { helpOverlay }
         }
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
@@ -123,6 +124,39 @@ struct GameView: View {
         )
     }
 
+    // MARK: - Help overlay (v1.2: first launch + Help button)
+
+    private var helpOverlay: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Welcome to Voxel Sandbox")
+                    .font(.title3).bold()
+                Text("You are the player, standing on the ground. A starter car and a brick test wall are placed ahead of you.")
+                Group {
+                    Text("**Move:** left stick. **Look:** drag anywhere. **Jump / Sprint:** buttons on the right.")
+                    Text("**Build:** pick a block in the quick row (or Materials for all 164), keep the Place tool, tap the world. Remove digs, Paint recolours.")
+                    Text("**Drive:** tap any part of the car to select it, then tap **Drive**. Throttle and steering appear. **Use** toggles a selected switch.")
+                    Text("**Fly:** open **Designs**, stamp the Plane, select it, Drive — it pitches with the right stick once it is moving.")
+                    Text("**Break things:** Explode and the weapons are under **Tools**. Fire spreads between flammable blocks; damaged blocks crack, dent and shed debris.")
+                    Text("**Menus:** Materials (blocks), Components (wheels, motors, wings, switches), Designs (cars, plane, buildings), Scenarios (ready-made crash, flight and fire tests).")
+                }
+                .font(.callout)
+                Button {
+                    controller.dismissHelp()
+                } label: {
+                    Text("Start playing").frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                Text("Reopen this any time with the Help button at the top right.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            .padding(18)
+            .background(.ultraThickMaterial, in: RoundedRectangle(cornerRadius: 16))
+            .padding(24)
+        }
+    }
+
     // MARK: - Bars
 
     private var topBar: some View {
@@ -145,6 +179,7 @@ struct GameView: View {
             .pickerStyle(.segmented)
             .frame(width: 150)
             Button { activeSheet = .events } label: { Label("Events", systemImage: "list.bullet") }
+            Button { controller.openHelp() } label: { Label("Help", systemImage: "questionmark.circle") }
             Button { activeSheet = .settings } label: { Label("Settings", systemImage: "gearshape") }
         }
         .buttonStyle(.bordered)

@@ -102,6 +102,7 @@ final class GameController: ObservableObject {
     @Published var componentPower: Float = 2000
     @Published var settings = Settings()
     @Published var inspected: InspectInfo? = nil
+    @Published var showHelp = false
     @Published var possessedBodyId: Int? = nil
     @Published var stats = Stats()
     @Published var notice: String? = nil
@@ -145,7 +146,38 @@ final class GameController: ObservableObject {
     init() {
         sim = Simulation(world: World.makeFlat())
         loadUserBlueprints()
+        // First launch (v1.2, the $5 bar): the player should land
+        // facing something to DO, with the help card up — not an
+        // empty field and a wall of unlabeled buttons.
+        if !UserDefaults.standard.bool(forKey: "voxel.helpSeen.v1") {
+            placeStarter()
+            showHelp = true
+        }
     }
+
+    // MARK: - First-launch help + starter content
+
+    /// A drivable car ahead of spawn (the player faces −Z) and a brick
+    /// wall further on to blast — the first minute teaches Drive and
+    /// Explode by doing.
+    private func placeStarter() {
+        applyStamp(Prebuilts.car, at: IV3(-1, 8, -18),
+                   primary: MaterialDB.id(forKey: "el_al")!,
+                   secondary: MaterialDB.id(forKey: "steel")!,
+                   accent: MaterialDB.id(forKey: "rubber")!)
+        applyStamp(Prebuilts.wallSection, at: IV3(-3, 8, -34),
+                   primary: MaterialDB.id(forKey: "brick")!,
+                   secondary: MaterialDB.id(forKey: "brick")!,
+                   accent: MaterialDB.id(forKey: "wood")!)
+        log("Starter set placed ahead of you: a car to drive and a wall to blast. The help card has the controls.")
+    }
+
+    func dismissHelp() {
+        showHelp = false
+        UserDefaults.standard.set(true, forKey: "voxel.helpSeen.v1")
+    }
+
+    func openHelp() { showHelp = true }
 
     var possessedBody: Body? {
         guard let id = possessedBodyId else { return nil }

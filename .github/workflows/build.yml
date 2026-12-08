@@ -4,6 +4,16 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      test_filter:
+        description: 'swift test --filter regex (empty = full suite; iteration runs only)'
+        required: false
+        default: ''
+      skip_archive:
+        description: 'Skip archive/IPA steps (iteration runs only)'
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   build:
@@ -18,10 +28,20 @@ jobs:
           xcodebuild -version
           swift --version
 
-      - name: Run core unit tests (host)
-        run: swift test
+      - name: Run tests (host)
+        env:
+          TEST_FILTER: ${{ inputs.test_filter }}
+        run: |
+          if [ -n "$TEST_FILTER" ]; then
+            echo "Iteration run: filtered tests: $TEST_FILTER"
+            swift test --filter "$TEST_FILTER"
+          else
+            echo "Full suite"
+            swift test
+          fi
 
       - name: Build and archive the app (unsigned)
+        if: ${{ !inputs.skip_archive }}
         run: |
           xcodebuild archive \
             -project VoxelSandbox.xcodeproj \
@@ -34,6 +54,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Package the unsigned IPA
+        if: ${{ !inputs.skip_archive }}
         run: |
           mkdir -p "$RUNNER_TEMP/Payload"
           cp -R "$RUNNER_TEMP/VoxelSandbox.xcarchive/Products/Applications/VoxelSandbox.app" "$RUNNER_TEMP/Payload/"
@@ -42,6 +63,7 @@ jobs:
           ls -lh VoxelSandbox-unsigned.ipa
 
       - name: Upload the IPA artifact
+        if: ${{ !inputs.skip_archive }}
         uses: actions/upload-artifact@v4
         with:
           name: VoxelSandbox-unsigned-ipa

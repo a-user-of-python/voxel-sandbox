@@ -639,9 +639,27 @@ public final class Simulation {
                                          World.voxelSize - abs(delta.z))
                         if overlap.x <= 0 || overlap.y <= 0 || overlap.z <= 0 { continue }
                         // Normal = axis of least penetration, from static cell toward body voxel.
+                        // VERTICAL BIAS (v1.2): when the body voxel's centre is
+                        // clearly above/below the cell's centre and the vertical
+                        // penetration is within a small band of the minimum, the
+                        // contact is a resting/rolling one and takes the Y normal
+                        // even if a horizontal axis has slightly less penetration.
+                        // Without this, a wheel rolling over a cell boundary gets
+                        // a SIDEWAYS normal from the cell it is leaving (the
+                        // min-axis rule fires on a corner sliver) and the contact
+                        // resolves as a head-on crash at full driving speed —
+                        // a braking impulse plus impact damage every 0.25 m,
+                        // which is what actually crippled driving in v1.0–v1.2
+                        // (acceptance car: 2.7 m in 4 s, decaying to a crawl,
+                        // digging in and damaging itself). A genuine wall hit
+                        // has its centre near the wall cell's height, so the
+                        // |delta.y| guard keeps its side normal.
                         var n = V3.zero
                         var depth: Float = 0
-                        if overlap.x <= overlap.y && overlap.x <= overlap.z {
+                        let minPen = min(overlap.x, min(overlap.y, overlap.z))
+                        if abs(delta.y) > World.voxelSize * 0.4 && overlap.y <= minPen * 3 + 0.02 {
+                            n = V3(0, delta.y >= 0 ? 1 : -1, 0); depth = overlap.y
+                        } else if overlap.x <= overlap.y && overlap.x <= overlap.z {
                             n = V3(delta.x >= 0 ? 1 : -1, 0, 0); depth = overlap.x
                         } else if overlap.y <= overlap.z {
                             n = V3(0, delta.y >= 0 ? 1 : -1, 0); depth = overlap.y

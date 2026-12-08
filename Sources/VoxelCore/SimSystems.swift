@@ -149,9 +149,15 @@ public enum VehicleSystem {
                     body.applyForce(facingWorld * thrust, at: body.position, dt: dt)
                 }
             case .motor:
-                // Wheel drive: force applied at a grounded wheel's contact.
+                // Wheel drive: force applied through the centre of mass.
                 // (Multiplier raised in v1.1: at ×3 a car could not
                 // overcome its own contact friction and never moved.)
+                // v1.2 tried applying the force at the wheel contact
+                // patches instead; CI showed that made things worse
+                // (yaw drift, deeper settling) — the real brake on the
+                // car was never the force line, it was phantom side
+                // contacts in the collision solver (see the contact
+                // normal note in Simulation.collideBodyWithWorld).
                 if abs(input.throttle) > 0.01 && pf > 0 && body.wheelContact {
                     let fwd = body.orientation.rotate(V3(0, 0, 1))
                     body.applyForce(fwd * (comp.power * 6.0 * input.throttle * pf), at: body.position, dt: dt)
@@ -160,7 +166,10 @@ public enum VehicleSystem {
                 // Lift perpendicular to airflow, drag along it.
                 // ARCADE WING MODEL (documented in PROGRESS.md): lift
                 // uses the standard ½ρv²·Cl·S form, but each wing voxel
-                // counts as 160× its face area of wing surface. Voxel
+                // counts as 200× its face area of wing surface (v1.2:
+                // raised from 160 so §18.5 passes with margin — the
+                // $5 bar is that a new player actually gets airborne,
+                // not that flight is barely possible). Voxel
                 // aircraft are built from solid materials and are far
                 // denser than real aircraft; with true-area lift (the
                 // v1.0 model scaled lift by voxel *volume*) no voxel
@@ -172,7 +181,7 @@ public enum VehicleSystem {
                     var liftDir = up - vHat * up.dot(vHat)
                     if liftDir.lengthSquared > 1e-4 {
                         liftDir = liftDir.normalized
-                        let area = World.voxelSize * World.voxelSize * 160 * max(comp.power, 0.2)
+                        let area = World.voxelSize * World.voxelSize * 200 * max(comp.power, 0.2)
                         let lift = 0.5 * 1.225 * speed * speed * 1.15 * area
                         body.applyForce(liftDir * lift, at: worldPos, dt: dt)
                         // Induced+parasite drag ≈ 8% of lift (L/D ≈ 12).

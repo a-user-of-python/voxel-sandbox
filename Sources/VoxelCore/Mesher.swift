@@ -10,8 +10,11 @@
 // the voxel; every stored normal points away from the voxel centre, and
 // cross(v1-v0, v2-v0) of each emitted triangle is a positive multiple of
 // the stored normal (asserted by MesherTests). The Metal renderer pairs
-// this with `setFrontFacing(.clockwise)` because Metal evaluates winding
-// in framebuffer (y-down) coordinates.
+// this with `setFrontFacing(.counterClockwise)` — settled by GPU
+// evidence, not derivation: the v1.2 offscreen render test rendered
+// the diagnostic cube both ways, and `.clockwise` (v1.1's ship state)
+// showed the far inner faces while `.counterClockwise` matched the
+// unculled depth-only reference exactly (CI run 47966438195).
 
 import Foundation
 
@@ -19,11 +22,24 @@ public struct Vertex {
     public var px: Float, py: Float, pz: Float
     public var nx: Float, ny: Float, nz: Float
     public var r: Float, g: Float, b: Float, a: Float
+    /// Per-face deterministic hash in [0, 1) — drives the shader's
+    /// per-voxel brightness variation so large flat areas of one material
+    /// don't read as a single plastic sheet (spec §14).
+    public var sparkle: Float
+    /// Surface sheen 0...1 — how strongly the material throws a
+    /// view-dependent specular highlight (metals high, matte organics
+    /// near zero). Derived from the material's data in `Mesher`.
+    public var sheen: Float
+    /// Visible damage 0...1 (1 − health, plus deformation) — the shader
+    /// grows crack veins with it so damage reads at gameplay distance.
+    public var crack: Float
     public init(px: Float, py: Float, pz: Float, nx: Float, ny: Float, nz: Float,
-                r: Float, g: Float, b: Float, a: Float) {
+                r: Float, g: Float, b: Float, a: Float,
+                sparkle: Float = 0.5, sheen: Float = 0, crack: Float = 0) {
         self.px = px; self.py = py; self.pz = pz
         self.nx = nx; self.ny = ny; self.nz = nz
         self.r = r; self.g = g; self.b = b; self.a = a
+        self.sparkle = sparkle; self.sheen = sheen; self.crack = crack
     }
 }
 
@@ -72,6 +88,37 @@ public enum Mesher {
         return (r, g, b, a)
     }
 
+    /// Deterministic per-(cell, face) hash in [0, 1). SplitMix-style
+    /// integer mixing; stable across runs and platforms so a given voxel
+    /// face always gets the same surface variation.
+    public static func faceHash(cell: IV3, dir: Int) -> Float {
+        var h: UInt64 = UInt64(bitPattern: Int64(cell.x)) &* 0x9E3779B97F4A7C15
+        h ^= UInt64(bitPattern: Int64(cell.y)) &* 0xC2B2AE3D27D4EB4F
+        h ^= UInt64(bitPattern: Int64(cell.z)) &* 0x165667B19E3779F9
+        h ^= UInt64(dir &+ 1) &* 0x85EBCA77C2B2AE63
+        h ^= h >> 33; h &*= 0xFF51AFD7ED558CCD
+        h ^= h >> 33; h &*= 0xC4CEB9FE1A85EC53
+        h ^= h >> 33
+        return Float(h >> 40) / Float(1 << 24)
+    }
+
+    /// Specular sheen for a material, from its own data (spec §14:
+    /// materials must LOOK different, not just behave differently).
+    /// Electrical conductivity is the metalness proxy already in the
+    /// catalog: good conductors are metals and throw a hard highlight;
+    /// transparent solids (glass) get a moderate sheen; liquids a
+    /// little; matte organics/minerals almost none.
+    public static func surfaceSheen(of mat: UInt16) -> Float {
+        let def = MaterialDB.def(mat)
+        if def.phase == .liquid { return 0.35 }
+        if def.phase == .gas { return 0 }
+        let cond = def.electricalConductivity
+        var sheen: Float = 0.05
+        if cond > 1 { sheen = 0.05 + 0.8 * min(1, Float(log10(Double(cond))) / 7) }
+        if def.transparent { sheen = max(sheen, 0.5) }
+        return min(sheen, 0.9)
+    }
+
     public static func isTransparent(_ mat: UInt16) -> Bool {
         let def = MaterialDB.def(mat)
         return def.transparent || def.phase == .liquid || def.phase == .gas
@@ -105,6 +152,9 @@ public enum Mesher {
                 }
                 let shade = faceShade[d]
                 let nrm = faceNormals[d]
+                let sparkle = faceHash(cell: cell, dir: d)
+                let sheen = surfaceSheen(of: mat)
+                let crack = min(1, (1 - (st?.health ?? 1)) + (st?.deformation ?? 0) * 0.5)
                 for c in faceCorners[d] {
                     let cx = 0.5 + (c.0 - 0.5) * inset
                     let cy = 0.5 + (c.1 - 0.5) * inset
@@ -113,7 +163,8 @@ public enum Mesher {
                                       py: (Float(cell.y) + cy) * s,
                                       pz: (Float(cell.z) + cz) * s,
                                       nx: nrm.0, ny: nrm.1, nz: nrm.2,
-                                      r: r * shade, g: g * shade, b: b * shade, a: a))
+                                      r: r * shade, g: g * shade, b: b * shade, a: a,
+                                      sparkle: sparkle, sheen: sheen, crack: crack))
                 }
             }
         }

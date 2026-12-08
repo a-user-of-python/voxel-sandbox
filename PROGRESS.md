@@ -1,11 +1,124 @@
 # Voxel Sandbox — Progress & Honest State
 
-**Version 1.1** (build 2). v1.1 is a fix pass driven by the user's on-device
-verdicts on v1.0: models rendered inside-out, no player character, components /
-Use / Drive dead in practice, Stamp confusing, materials hard to browse, and
-voxels too big. Everything below is written against the shipped app, not just
-the core library, and anything that is not genuinely working is labelled as
-such (spec §1/§16/§19.10: no stubs presented as features).
+**Version 1.2** (build 3). v1.2 answers the user's on-device verdict on
+v1.1 — *"everything is STILL inside out"*, and the game still felt
+half-functional — against his new bar: **build what would be acceptable
+for someone to pay $5 for.** The v1.2 section below leads; the v1.1
+report follows as history, with its §1 explicitly superseded (its
+root-cause story was wrong, as GPU evidence now proves).
+
+---
+
+## v1.2 — the $5 pass
+
+### 1. Rendering: v1.1's fix failed on device. Here is GPU evidence.
+
+**Plain statement: v1.1's rendering fix did not work.** The user's iPad
+showed the same inside-out world in v1.1 as in v1.0. Section 1 of the
+v1.1 report below gives a confident root cause (framebuffer y-down
+winding) and a one-line fix (`setFrontFacing(.clockwise)`). That
+derivation was wrong, and because v1.1 "verified" the fix only with
+host-side math tests — which prove what the vertex data *is*, never
+what the GPU *does with it* — the error shipped.
+
+**What v1.2 did differently:** the renderer was refactored into a
+shared core (`Sources/VoxelRender/RenderCore.swift` — pipelines, scene
+state, camera math, and the shaders as an embedded source string) that
+is compiled *both* into the app and into an SPM target, and CI now runs
+**offscreen Metal render tests** (`Tests/VoxelRenderTests`) that draw
+real scenes through that production code on the runner's GPU and
+assert on the read-back pixels. The gate is the point of the release:
+what CI verifies is byte-for-byte the code the app renders with.
+
+**The evidence** (CI run 47966438195, production state = v1.1's
+`.clockwise`): a diagnostic cube whose outward faces are red/green/blue
+and whose far faces are magenta/dark-green/cyan rendered its **far
+inner faces** — face centres classified −z cyan, −z cyan, −x magenta
+instead of +x/+y/+z, with 457 sampled pixels showing far-face colours.
+That is the user's device symptom, reproduced on a GPU in CI. The same
+test rendered with `.counterClockwise` matched an unculled,
+depth-test-only reference render of the same scene pixel for pixel.
+Ground/sky/lighting assertions failed the same way (the "stone top"
+sample read back as underside shading; the ground read near-black —
+the v1.0 screenshot symptoms).
+
+**Root cause, as proven:** with back-face culling on, v1.1's
+`.clockwise` front-face state culls this pipeline's outward faces and
+keeps the far inner ones. `.counterClockwise` (Metal's default) is
+correct for this data and these matrices. The mesher was innocent in
+every version — its winding math was verified by hand and by host
+tests; the failure was always pipeline state, and v1.1 changed that
+state in the wrong direction on the strength of a derivation. Two
+hand derivations disagreed across v1.0/v1.1; from v1.2 the render
+test, not a derivation, is the authority, and it must fail on the
+v1.1 state and pass on the shipping state (final gate: run on the
+shipping commit, see §Build status).
+
+The render tests also pin the *look*: sky pixels equal the clear
+colour, a stone voxel's sun-lit top face is measurably brighter than
+its side face, dirt ground reads as lit dirt (not the near-black
+underside), and the first-person player camera sees the same world
+right-side out.
+
+### 2. Driving: the real brake was phantom crashes in the contact solver
+
+While re-auditing game feel, the scripted session test exposed that
+the prebuilt car barely drove: **2.7 m in 4 s, decaying to 0.13 m/s**
+(it passed v1.1's 1.5 m bar by being measured generously). Diagnosis,
+in order:
+
+- The motor's drive force was applied at the centre of mass — tried
+  moving it to the wheel contact patches; CI showed that was *worse*
+  (yaw drift, deeper settling). Reverted; recorded here so nobody
+  retries it blind.
+- The actual defect: the body-vs-world contact solver picks the
+  contact normal by least penetration axis. A wheel rolling over a
+  ground-cell boundary presents a corner sliver whose least axis is
+  *sideways*, so every 0.25 m the wheel "crashed" head-on into the
+  cell it was leaving — a full braking impulse plus impact damage at
+  driving speed. The car was braking and damaging itself
+  continuously.
+- **Fix:** a vertical bias in normal selection — when a body voxel's
+  centre is clearly above/below the world cell's centre and the
+  vertical penetration is within a small band of the minimum, the
+  contact takes the vertical normal (resting/rolling). Genuine wall
+  hits keep their side normal (their centres sit at wall height).
+- **Result:** the same car now covers **~38 m in 4 s** and is still
+  accelerating. The acceptance thresholds were raised to real margins
+  (drive > 10 m, session drive > 5 m, plane gains > 3 m altitude),
+  so a regression to the old behaviour fails loudly.
+
+A humbling footnote: the session test's first draft built its test
+wall 1.5 m dead ahead of the car, and its "car won't drive" failure
+was the car correctly stopping against that wall. The wall now stands
+beside the drive lane.
+
+### 3. The $5-bar audit
+
+| Item | Result |
+|---|---|
+| First launch | Player spawns on the ground facing a placed starter set: a drivable car ahead and a brick test wall, plus a help overlay (controls, tools, how to build/drive/fly, where every menu lives). Dismissible; the flag persists; a Help button in the top bar reopens it any time. |
+| Rendering | Pixel-verified in CI through the production renderer (see §1 above) — outward faces, lit colours, sky, ground, player view. |
+| Every control works | The v1.1 tool audit (all tools exercised through the app's tool layer in tests) still passes; Drive/Use/flight paths re-verified with the new physics margins. |
+| Driving feel | Phantom-crash contact bug fixed; car ~38 m in 4 s (was 2.7 m decaying). |
+| Flight feel | Wing area factor 160 → 200; the plane test now demands > 3 m gained altitude (was > 2 m) and passes. |
+| Materials look different (§14) | The shader now varies per face: a deterministic per-face brightness hash (no plastic-sheet flatness), an edge seam so individual voxels read at distance, and a conductivity-based specular sheen so metals glint and matte organics don't. Per-material colour remains the base. |
+| Damage reads | Damaged voxels darken along shader crack veins driven by a per-vertex crack value (1 − health + deformation), on top of the existing denting/deformation, debris particles, and fire/smoke effects. |
+| Stability | A scripted play-session test (walk → build → stamp → drive → blast → save → load into a fresh sim → reset) runs with zero crashes; a v1.0-format save (newer state fields stripped) decodes through the fallback loader and plays. |
+| Performance honesty | Diagnostics overlay kept. The 0.25 m world (524,288 ground voxels) is unchanged; chunk meshing is unchanged. No device frame-time claim is made — the user's iPad verdict is the measure. |
+| Known gaps (honest, unchanged) | Still NOT implemented: gears/shafts/pistons as distinct mechanisms, multi-voxel component sizing, thermal expansion, voxel-size selection in settings. None of these block the core loops (build, destroy, drive, fly, burn, explode). |
+
+### 4. Tests
+
+59 tests total: 54 in VoxelCoreTests (the 52 from v1.1, kept green,
+two of them strengthened — drive and flight margins — plus the new
+play-session and old-save tests) and 5 in VoxelRenderTests (the
+offscreen GPU gate: diagnostic winding maps, cube outward faces,
+ground/sky/lighting, player view, vertex-layout contract). During
+iteration, filtered suites ran per change; the FULL suite runs once
+on the exact shipping commit (see Build status).
+
+---
 
 ## Architecture
 
@@ -27,6 +140,11 @@ such (spec §1/§16/§19.10: no stubs presented as features).
   dirt, surface at 2.0 m.
 
 ## 1. Rendering bug — root cause and fix
+
+> **SUPERSEDED by the v1.2 section above.** The root-cause story in
+> this section is the derivation that GPU evidence later proved
+> wrong; v1.1's fix did not fix the device rendering. Kept for the
+> record.
 
 **Symptom (v1.0):** ground near-black, sky brown, structures looked like
 their inner far walls — everything rendered inside out.
