@@ -1092,6 +1092,7 @@ final class DriveBisectTests: XCTestCase {
             print("BISECT \(label): possess failed \(outcome)"); return
         }
         let car = sim.body(id: bodyId)!
+        print("BISECT \(label): bodies=\(sim.bodies.count) joints=\(sim.joints.count)")
         let start = car.position
         car.control.throttle = 1
         var t: Float = 0
@@ -1099,6 +1100,31 @@ final class DriveBisectTests: XCTestCase {
         let moved = (car.position - start)
         let d = (moved.x * moved.x + moved.z * moved.z).squareRoot()
         print("BISECT \(label): moved=\(d) endVel=\(car.velocity) wheelContact=\(car.wheelContact) power=\(car.powerFactor)")
+    }
+
+    func testDriveBisect2() {
+        let wood = MaterialDB.id(forKey: "wood")!
+        let steel = MaterialDB.id(forKey: "steel")!
+        // E: a single wood voxel placed far from the car
+        let simE = Simulation(world: World.makeFlat())
+        simE.place(cell: IV3(20, 8, 20), material: wood)
+        driveCar(sim: simE, label: "E-one-wood-far")
+        // F: wood wall placed, then removed before the drive
+        let simF = Simulation(world: World.makeFlat())
+        for x in 0..<3 { for y in 8..<11 { simF.place(cell: IV3(x, y, 6), material: wood) } }
+        for x in 0..<3 { for y in 8..<11 { simF.remove(cell: IV3(x, y, 6)) } }
+        driveCar(sim: simF, label: "F-wood-placed-removed")
+        // G: one steel voxel at the wall spot
+        let simG = Simulation(world: World.makeFlat())
+        simG.place(cell: IV3(1, 8, 6), material: steel)
+        driveCar(sim: simG, label: "G-one-steel")
+        // H: wood placed AFTER the stamp (driveCar stamps internally,
+        // so emulate: stamp happens in driveCar; place wood via a
+        // pre-stamp here is case B — instead place into empty air far
+        // away at ground level next to the track)
+        let simH = Simulation(world: World.makeFlat())
+        simH.place(cell: IV3(3, 8, 0), material: wood)
+        driveCar(sim: simH, label: "H-wood-beside-track")
     }
 
     func testDriveBisect() {
