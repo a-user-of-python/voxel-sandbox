@@ -128,7 +128,12 @@ public enum VehicleSystem {
                 let throttle = max(0, input.throttle)
                 if throttle > 0.01 && pf > 0 {
                     let thrust = comp.power * 6.0 * throttle * pf // N per watt-scaled unit
-                    body.applyForce(facingWorld * thrust, at: worldPos, dt: dt)
+                    // Thrust acts through the centre of mass: applying it
+                    // at the component's voxel made sub-cell offsets
+                    // between the thrust line and the COM tumble vehicles
+                    // (found by the flight acceptance test — the plane
+                    // flipped instead of taking off).
+                    body.applyForce(facingWorld * thrust, at: body.position, dt: dt)
                     if sim.rng.chance(0.5) {
                         sim.particles.spawnEffect(kind: .fire, at: worldPos - facingWorld * 0.4,
                                                   count: 1, color: (1.0, 0.55, 0.2), rng: &sim.rng,
@@ -139,7 +144,9 @@ public enum VehicleSystem {
                 let throttle = max(0, input.throttle)
                 if throttle > 0.01 && pf > 0 {
                     let thrust = comp.power * 4.0 * throttle * pf
-                    body.applyForce(facingWorld * thrust, at: worldPos, dt: dt)
+                    // Through the centre of mass, like the thruster —
+                    // see the note there.
+                    body.applyForce(facingWorld * thrust, at: body.position, dt: dt)
                 }
             case .motor:
                 // Wheel drive: force applied at a grounded wheel's contact.
