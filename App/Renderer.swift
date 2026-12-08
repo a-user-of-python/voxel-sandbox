@@ -64,12 +64,6 @@ extension simd_float4x4 {
     }
 }
 
-struct Vertex {
-    var px: Float, py: Float, pz: Float
-    var nx: Float, ny: Float, nz: Float
-    var r: Float, g: Float, b: Float, a: Float
-}
-
 struct Uniforms {
     var viewProj = matrix_identity_float4x4
     var model = matrix_identity_float4x4
@@ -79,82 +73,8 @@ struct Uniforms {
     var time: Float = 0
 }
 
-/// Builds face-culled meshes for chunks and bodies. Face shading is baked
-/// per direction; hot voxels are tinted toward orange so heat is visible.
-enum Mesher {
-    static let faceShade: [Float] = [0.78, 0.78, 1.0, 0.5, 0.68, 0.68] // +x -x +y -y +z -z
-    // Corner offsets per face (two triangles, CCW outward).
-    static let faceCorners: [[(Float, Float, Float)]] = [
-        [(1,0,0),(1,1,0),(1,1,1),(1,0,0),(1,1,1),(1,0,1)],   // +x
-        [(0,0,1),(0,1,1),(0,1,0),(0,0,1),(0,1,0),(0,0,0)],   // -x
-        [(0,1,1),(1,1,1),(1,1,0),(0,1,1),(1,1,0),(0,1,0)],   // +y
-        [(0,0,0),(1,0,0),(1,0,1),(0,0,0),(1,0,1),(0,0,1)],   // -y
-        [(0,0,1),(1,0,1),(1,1,1),(0,0,1),(1,1,1),(0,1,1)],   // +z
-        [(1,0,0),(0,0,0),(0,1,0),(1,0,0),(0,1,0),(1,1,0)],   // -z
-    ]
-    static let faceNormals: [(Float, Float, Float)] = [
-        (1,0,0), (-1,0,0), (0,1,0), (0,-1,0), (0,0,1), (0,0,-1),
-    ]
-
-    static func colour(of mat: UInt16, world: World?, cell: IV3) -> (Float, Float, Float, Float) {
-        let def = MaterialDB.def(mat)
-        var r = def.colorR, g = def.colorG, b = def.colorB
-        var a: Float = 1
-        if def.transparent { a = 0.55 }
-        if def.phase == .liquid { a = min(a, 0.75) }
-        if def.phase == .gas { a = min(a, 0.35) }
-        if let world, let st = world.states[cell] {
-            let heat = max(0, min(1, (st.temperature - 500) / 900))
-            r = r + (1.0 - r) * heat; g = g * (1 - heat * 0.55); b = b * (1 - heat * 0.85)
-            if st.health < 0.999 {
-                let crack = 0.45 + 0.55 * st.health
-                r *= crack; g *= crack; b *= crack
-            }
-        }
-        return (r, g, b, a)
-    }
-
-    static func isTransparent(_ mat: UInt16) -> Bool {
-        let def = MaterialDB.def(mat)
-        return def.transparent || def.phase == .liquid || def.phase == .gas
-    }
-
-    /// Mesh a set of voxels. `neighbour` resolves material ids in the same
-    /// space (world cells or body-local cells).
-    static func build(voxels: [IV3: UInt16], neighbour: (IV3) -> UInt16,
-                      world: World?, transparentPass: Bool) -> [Vertex] {
-        var out: [Vertex] = []
-        let s = World.voxelSize
-        for (cell, mat) in voxels {
-            if isTransparent(mat) != transparentPass { continue }
-            let (r, g, b, a) = colour(of: mat, world: world, cell: cell)
-            for d in 0..<6 {
-                let n = cell + IV3.dirs6[d]
-                let nm = neighbour(n)
-                if nm != 0 {
-                    if transparentPass {
-                        // Transparent faces draw against air or a *different*
-                        // transparent material (handled above: nm != 0 here).
-                        if !isTransparent(nm) || nm == mat { continue }
-                    } else {
-                        // Opaque faces draw against air or anything transparent.
-                        if !isTransparent(nm) { continue }
-                    }
-                }
-                let shade = faceShade[d]
-                let nrm = faceNormals[d]
-                for c in faceCorners[d] {
-                    out.append(Vertex(px: (Float(cell.x) + c.0) * s,
-                                      py: (Float(cell.y) + c.1) * s,
-                                      pz: (Float(cell.z) + c.2) * s,
-                                      nx: nrm.0, ny: nrm.1, nz: nrm.2,
-                                      r: r * shade, g: g * shade, b: b * shade, a: a))
-                }
-            }
-        }
-        return out
-    }
-}
+// The mesher (Mesher + Vertex) lives in VoxelCore since v1.1 so its
+// winding/normal conventions are host-tested — see Mesher.swift there.
 
 final class Renderer: NSObject, MTKViewDelegate {
     let device: MTLDevice
@@ -274,8 +194,8 @@ final class Renderer: NSObject, MTKViewDelegate {
                 voxels[IV3(coord.x * 16 + local.x, coord.y * 16 + local.y, coord.z * 16 + local.z)] = chunk.data[i]
             }
             let world = sim.world
-            let opaque = Mesher.build(voxels: voxels, neighbour: { world.get($0) }, world: world, transparentPass: false)
-            let trans = Mesher.build(voxels: voxels, neighbour: { world.get($0) }, world: world, transparentPass: true)
+            let opaque = Mesher.build(voxels: voxels, neighbour: { world.get($0) }, states: world.states, transparentPass: false)
+            let trans = Mesher.build(voxels: voxels, neighbour: { world.get($0) }, states: world.states, transparentPass: true)
             let (ob, oc) = makeBuffer(opaque)
             let (tb, tc) = makeBuffer(trans)
             chunkMeshes[coord] = (ob, tb, oc, tc)
@@ -288,8 +208,8 @@ final class Renderer: NSObject, MTKViewDelegate {
         for b in sim.bodies where b.meshDirty {
             b.meshDirty = false
             let voxels = b.voxels
-            let opaque = Mesher.build(voxels: voxels, neighbour: { voxels[$0] ?? 0 }, world: nil, transparentPass: false)
-            let trans = Mesher.build(voxels: voxels, neighbour: { voxels[$0] ?? 0 }, world: nil, transparentPass: true)
+            let opaque = Mesher.build(voxels: voxels, neighbour: { voxels[$0] ?? 0 }, states: b.states, transparentPass: false)
+            let trans = Mesher.build(voxels: voxels, neighbour: { voxels[$0] ?? 0 }, states: b.states, transparentPass: true)
             let (ob, oc) = makeBuffer(opaque)
             let (tb, tc) = makeBuffer(trans)
             bodyMeshes[b.id] = (ob, tb, oc, tc)
@@ -324,8 +244,14 @@ final class Renderer: NSObject, MTKViewDelegate {
 
         let aspect = Float(view.drawableSize.width / max(1, view.drawableSize.height))
         var uniforms = Uniforms()
-        uniforms.viewProj = camera.viewProj(aspect: aspect)
-        uniforms.cameraPos = camera.position
+        if controller.usesPlayerView {
+            let (vp, eye) = playerViewProj(player: controller.player, aspect: aspect)
+            uniforms.viewProj = vp
+            uniforms.cameraPos = eye
+        } else {
+            uniforms.viewProj = camera.viewProj(aspect: aspect)
+            uniforms.cameraPos = camera.position
+        }
         uniforms.time = Float(sim.time)
 
         passDesc.colorAttachments[0].clearColor = MTLClearColor(red: 0.62, green: 0.74, blue: 0.86, alpha: 1)
@@ -333,6 +259,13 @@ final class Renderer: NSObject, MTKViewDelegate {
               let enc = cmd.makeRenderCommandEncoder(descriptor: passDesc) else { return }
         enc.setDepthStencilState(depthState)
         enc.setCullMode(.back)
+        // THE v1.0 INSIDE-OUT BUG: the mesh data is right-handed with
+        // counter-clockwise winding seen from outside, but Metal judges
+        // winding in framebuffer coordinates (y-down), where that data
+        // appears clockwise. With the default frontFace
+        // (.counterClockwise) every outward face was classified as a
+        // back face and culled — you saw the inside of the far walls.
+        enc.setFrontFacing(.clockwise)
 
         // Opaque chunks + bodies.
         enc.setRenderPipelineState(opaquePipeline)
@@ -373,6 +306,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             enc.setVertexBuffer(buf, offset: 0, index: 0)
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.transparentCount)
         }
+        drawGhost(enc: enc, controller: controller, uniforms: uniforms)
         drawParticles(enc: enc, sim: sim, uniforms: uniforms)
         drawHighlight(enc: enc, controller: controller, uniforms: uniforms)
         enc.endEncoding()
@@ -390,6 +324,61 @@ final class Renderer: NSObject, MTKViewDelegate {
             controller.statsUpdated(fps: fps, frameMs: frameMs, renderer: self)
         }
         lastFrameTime = now
+    }
+
+    // MARK: - First-person (player) camera
+
+    /// View-projection + eye position for the first-person player camera.
+    func playerViewProj(player: Player, aspect: Float)
+        -> (viewProj: simd_float4x4, eye: SIMD3<Float>) {
+        let eye = SIMD3<Float>(player.eyePosition.x, player.eyePosition.y, player.eyePosition.z)
+        let f = player.forward
+        let target = eye + SIMD3<Float>(f.x, f.y, f.z)
+        let view = simd_float4x4(lookAt: eye, target: target, up: SIMD3<Float>(0, 1, 0))
+        let proj = simd_float4x4(perspectiveFov: 60 * .pi / 180, aspect: aspect, near: 0.05, far: 700)
+        return (proj * view, eye)
+    }
+
+    /// World-space ray through a normalised device point from the player's eye.
+    func playerRay(player: Player, ndc: SIMD2<Float>, aspect: Float)
+        -> (origin: SIMD3<Float>, dir: SIMD3<Float>) {
+        let (vp, eye) = playerViewProj(player: player, aspect: aspect)
+        let inv = simd_inverse(vp)
+        let near4 = inv * SIMD4<Float>(ndc.x, ndc.y, 0, 1)
+        let far4 = inv * SIMD4<Float>(ndc.x, ndc.y, 1, 1)
+        let near = SIMD3<Float>(near4.x / near4.w, near4.y / near4.w, near4.z / near4.w)
+        let far = SIMD3<Float>(far4.x / far4.w, far4.y / far4.w, far4.z / far4.w)
+        return (eye, simd_normalize(far - near))
+    }
+
+    // MARK: - Paste ghost preview
+
+    private var ghostCache: (key: String, buffer: MTLBuffer?, count: Int)?
+
+    @MainActor
+    private func drawGhost(enc: MTLRenderCommandEncoder, controller: GameController, uniforms: Uniforms) {
+        guard let voxels = controller.ghostVoxels() else {
+            ghostCache = nil
+            return
+        }
+        let key = controller.ghostKey
+        if ghostCache?.key != key {
+            var verts = Mesher.build(voxels: voxels, neighbour: { voxels[$0] ?? 0 },
+                                     states: [:], transparentPass: false)
+            verts += Mesher.build(voxels: voxels, neighbour: { voxels[$0] ?? 0 },
+                                  states: [:], transparentPass: true)
+            for i in verts.indices { verts[i].a = min(verts[i].a, 0.45) }
+            let (buf, count) = makeBuffer(verts)
+            ghostCache = (key, buf, count)
+        }
+        guard let cache = ghostCache, let buf = cache.buffer, cache.count > 0 else { return }
+        enc.setRenderPipelineState(transparentPipeline)
+        var u = uniforms
+        u.model = matrix_identity_float4x4
+        enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+        enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+        enc.setVertexBuffer(buf, offset: 0, index: 0)
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: cache.count)
     }
 
     private func bodyModelMatrix(_ b: Body) -> simd_float4x4 {
