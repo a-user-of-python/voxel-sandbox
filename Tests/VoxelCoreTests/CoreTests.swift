@@ -1076,3 +1076,55 @@ final class PlaySessionTests: XCTestCase {
         XCTAssertGreaterThan(sim2.world.totalVoxels, 0)
     }
 }
+
+// MARK: - TEMPORARY bisect (remove after diagnosis)
+
+final class DriveBisectTests: XCTestCase {
+    private func driveCar(sim: Simulation, label: String) {
+        let alu = MaterialDB.id(forKey: "el_al")!
+        let steel = MaterialDB.id(forKey: "steel")!
+        let rubber = MaterialDB.id(forKey: "rubber")!
+        sim.stamp(Prebuilts.car, at: IV3(-1, 8, -2), yaw: 0,
+                  primary: alu, secondary: steel, accent: rubber)
+        let hit = sim.raycastAll(origin: V3(0.125, 8, -0.125), direction: V3(0, -1, 0), maxDistance: 30)!
+        let outcome = sim.performTool(.possess, hit: hit, material: alu, component: nil)
+        guard case .possessed(let bodyId) = outcome else {
+            print("BISECT \(label): possess failed \(outcome)"); return
+        }
+        let car = sim.body(id: bodyId)!
+        let start = car.position
+        car.control.throttle = 1
+        var t: Float = 0
+        while t < 4 { sim.step(dt: 1.0 / 60.0); t += 1.0 / 60.0 }
+        let moved = (car.position - start)
+        let d = (moved.x * moved.x + moved.z * moved.z).squareRoot()
+        print("BISECT \(label): moved=\(d) endVel=\(car.velocity) wheelContact=\(car.wheelContact) power=\(car.powerFactor)")
+    }
+
+    func testDriveBisect() {
+        let wood = MaterialDB.id(forKey: "wood")!
+        // A: bare (audit-test shape)
+        driveCar(sim: Simulation(world: World.makeFlat()), label: "A-bare")
+        // B: wood placed first (session shape, build step)
+        let simB = Simulation(world: World.makeFlat())
+        for x in 0..<3 { for y in 8..<11 { simB.place(cell: IV3(x, y, 6), material: wood) } }
+        driveCar(sim: simB, label: "B-wood-first")
+        // C: player walked first (session shape, player step)
+        let simC = Simulation(world: World.makeFlat())
+        var player = Player(feet: V3(0.125, 4.5, 0.125))
+        var input = PlayerInput()
+        for _ in 0..<180 { player.step(world: simC.world, input: input, dt: 1.0 / 60.0) }
+        input.moveZ = 1
+        for _ in 0..<120 { player.step(world: simC.world, input: input, dt: 1.0 / 60.0) }
+        driveCar(sim: simC, label: "C-player-first")
+        // D: wood + player (full session shape)
+        let simD = Simulation(world: World.makeFlat())
+        var p2 = Player(feet: V3(0.125, 4.5, 0.125))
+        var i2 = PlayerInput()
+        for _ in 0..<180 { p2.step(world: simD.world, input: i2, dt: 1.0 / 60.0) }
+        i2.moveZ = 1
+        for _ in 0..<120 { p2.step(world: simD.world, input: i2, dt: 1.0 / 60.0) }
+        for x in 0..<3 { for y in 8..<11 { simD.place(cell: IV3(x, y, 6), material: wood) } }
+        driveCar(sim: simD, label: "D-full-session-shape")
+    }
+}
