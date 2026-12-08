@@ -192,7 +192,7 @@ stranded/broken, now works; **Simplified** = real but reduced model;
 | 2. Materials differ measurably under the same impact | `AcceptanceTests.testMaterialsDifferUnderSameImpact` (glass shatters, wood dents and loses ~43% health, rubber ~untouched, steel strongest) |
 | 3. Damage localized + persists across save/reload | `AcceptanceTests.testDamagePersistsAcrossSaveReload` |
 | 4. A simple vehicle moves under simulation | `ToolAuditTests.testDriveCarEndToEnd` (> 1.5 m under throttle) |
-| 5. An aircraft flies on its simulated components | `AcceptanceTests.testPlaneFlies` (blueprint plane, possessed, throttle + pitch, gains > 2 m altitude). Required an aero fix: v1.0 wing lift used raw voxel volume and could never lift the plane |
+| 5. An aircraft flies on its simulated components | `AcceptanceTests.testPlaneFlies` (blueprint plane, possessed, throttle + pitch, gains > 2 m altitude). Required two fixes: v1.0 wing lift used raw voxel volume and could never lift the plane; and thrust is now applied through the centre of mass — at voxel scale, a thrust line a few cm off the COM produced enough torque to tumble the plane instead of taking off |
 | 6. Component failure emerges (overheat → thrust loss) | `AcceptanceTests.testEngineOverheatsAndLosesThrust` |
 | 7. Impacts deform/fracture/displace per material | §10 deformation model + `WeaponsTests` |
 | 8. Usable on the target iPad | Design budgets: per-chunk meshing, sleeping bodies, capped particles, 10 Hz slow systems. **Device FPS is still unmeasured** — the user's device verdict decides |
