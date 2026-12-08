@@ -46,13 +46,14 @@ public final class ParticleSystem {
             var p = Particle()
             p.kind = .debris
             p.material = material
-            p.position = pos + V3(rng.nextFloat(in: -0.2...0.2), rng.nextFloat(in: -0.2...0.2), rng.nextFloat(in: -0.2...0.2))
+            // Debris chunk sizes scale with the voxel size (0.25 m grid).
+            p.position = pos + V3(rng.nextFloat(in: -0.1...0.1), rng.nextFloat(in: -0.1...0.1), rng.nextFloat(in: -0.1...0.1))
             p.velocity = baseVelocity + V3(rng.nextFloat(in: -spread...spread),
                                            rng.nextFloat(in: 0...(spread * 1.4)),
                                            rng.nextFloat(in: -spread...spread))
             p.maxLife = rng.nextFloat(in: 2.5...5)
             p.life = p.maxLife
-            p.size = rng.nextFloat(in: 0.06...0.2)
+            p.size = rng.nextFloat(in: 0.03...0.1)
             p.r = def.colorR; p.g = def.colorG; p.b = def.colorB
             spawn(p)
         }
@@ -123,5 +124,12 @@ public final class ParticleSystem {
     }
 
     public func clear() { particles.removeAll() }
+
+    /// Cleanup setting (§12): drop every particle farther than `radius`
+    /// from a focus point (usually the camera or the player).
+    public func removeDistant(from centre: V3, radius: Float) {
+        particles.removeAll { $0.position.distance(to: centre) > radius }
+    }
+
     public var count: Int { particles.count }
 }
