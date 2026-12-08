@@ -72,6 +72,8 @@ public final class Simulation {
     // Diagnostics (read by the overlay).
     public var lastStepMs: Double = 0
     public var lastPhysicsMs: Double = 0
+    public var lastSlowTickMs: Double = 0
+    public var lastChemistryMs: Double = 0
 
     var undoStack: [[CellChange]] = []
     var redoStack: [[CellChange]] = []
@@ -274,7 +276,9 @@ public final class Simulation {
         var processed = Set<IV3>()
         var detachQueue: [(cells: Set<IV3>, links: [(IV3, IV3, ComponentKind)])] = []
         for start in starts where !processed.contains(start) {
-            let r = collectComponent(from: start, cap: 20000)
+            // Cap scales with the 0.25 m grid (structures hold 8× the
+            // voxels of the 0.5 m grid for the same physical size).
+            let r = collectComponent(from: start, cap: 60000)
             processed.formUnion(r.cells)
             if r.capped {
                 fullRecheck()
@@ -525,6 +529,24 @@ public final class Simulation {
         let dt = min(rawDt, 0.05) * timeScale
         if dt <= 0 { return }
         time += dt
+        // Control handling: a possessed body never sleeps (so it can
+        // never dock away mid-drive), any body receiving control input
+        // wakes, and a possessed body's fire input triggers its weapon
+        // components (control binding, §5). In v1.0 stepPhysics skipped
+        // asleep bodies entirely, so a settled vehicle ignored the
+        // throttle forever — one of the reasons Drive "didn't work".
+        for b in bodies {
+            let c = b.control
+            let driven = b.id == possessedBodyId
+                || abs(c.throttle) + abs(c.steer) + abs(c.pitch) + abs(c.roll) + abs(c.yaw) > 0.01
+            if driven && b.asleep { b.wake() }
+            if b.id == possessedBodyId && c.fire {
+                b.control.fire = false
+                for (local, comp) in b.components where comp.kind == .blaster || comp.kind == .cannon {
+                    fireWeapon(from: b, at: local, comp: comp)
+                }
+            }
+        }
         let substeps = 2
         let sdt = dt / Float(substeps)
         for _ in 0..<substeps {
@@ -652,10 +674,13 @@ public final class Simulation {
                 if -vn < 1.2 { e = 0 }
                 let jn = -(1 + e) * vn * mEff
                 b.applyImpulse(c.normal * jn, at: c.point)
-                // Friction.
+                // Friction. Wheel voxels roll: their contact friction is
+                // heavily reduced, or a wheeled vehicle can never
+                // overcome its own contact friction to start moving.
                 let vpAfter = b.velocityAt(point: c.point)
                 let vt = vpAfter - c.normal * vpAfter.dot(c.normal)
-                let mu = (worldMat.friction + bodyMat.friction) * 0.5
+                var mu = (worldMat.friction + bodyMat.friction) * 0.5
+                if b.components[c.bodyVoxel]?.kind == .wheel { mu *= 0.35 }
                 if vt.lengthSquared > 1e-8 {
                     var jt = vt * (-mEff * mu * 2)
                     if jt.length > jn * mu { jt = jt.normalized * (jn * mu) }
@@ -790,6 +815,12 @@ public final class Simulation {
     // MARK: - Sleep & docking
 
     private func updateSleep(_ b: Body, dt: Float) {
+        // A possessed body never sleeps and never docks while driven.
+        if b.id == possessedBodyId {
+            if b.asleep { b.wake() }
+            b.sleepTimer = 0
+            return
+        }
         if b.asleep {
             // Wake if the support under the body has disappeared (e.g. the
             // voxel it rests on was fractured or removed).
@@ -825,7 +856,7 @@ public final class Simulation {
             let wc = b.position + snapped.rotate(b.comOffset(of: local))
             let cell = World.cell(at: wc)
             let centre = World.centre(of: cell)
-            if (wc - centre).length > 0.15 { return }
+            if (wc - centre).length > World.dockTolerance { return }
             if world.get(cell) != 0 { return }
             if targets[cell] != nil { return }
             targets[cell] = (mat, b.components[local], b.states[local])
