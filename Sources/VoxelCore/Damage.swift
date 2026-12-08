@@ -5,9 +5,14 @@
 // factor). When health reaches zero the voxel fractures: it is removed and
 // replaced by debris particles, and a share of the excess energy propagates
 // to neighbours — that propagation is what makes cracks run through glass
-// and progressive collapse happen, while ductile metals mostly accumulate
-// damage ("denting") instead of shattering. Deformation is therefore
-// approximated as damage accumulation, not mesh bending (see PROGRESS.md).
+// and progressive collapse happen.
+//
+// Deformation (§10): ductile materials convert a share of sub-fracture
+// impact energy into permanent deformation (VoxelState.deformation)
+// instead of health loss — steel dents and buckles, soil compresses.
+// Deformation is stored per voxel, rendered as an inset, darkened voxel,
+// and it weakens the voxel against later impacts. Brittle materials
+// (glass, ceramic) do not deform; they crack and shatter.
 
 import Foundation
 
@@ -23,9 +28,32 @@ public struct SoundEvent {
 }
 
 public enum DamageSystem {
+    /// Catalog toughness values are calibrated per 0.5 m reference voxel.
+    /// The energy a voxel absorbs scales with its volume relative to that
+    /// reference, so at 0.25 m voxels a block absorbs 1/8 the energy.
+    public static let toughnessVolumeScale: Float = World.voxelVolume / 0.125
+
     /// Ductile materials absorb repeated sub-fracture impacts better.
     public static func effectiveToughness(_ def: MaterialDef) -> Float {
-        def.toughness * (1 + (1 - def.brittleness) * 1.5)
+        def.toughness * toughnessVolumeScale * (1 + (1 - def.brittleness) * 1.5)
+    }
+
+    /// Energy (kJ) needed to fracture a voxel in its current state — the
+    /// price a penetrating shell pays per voxel.
+    public static func fractureEnergyKJ(_ def: MaterialDef, health: Float, deformation: Float) -> Float {
+        effectiveToughness(def) * (1 - 0.5 * deformation) * max(health, 0)
+    }
+
+    /// Split incoming impact damage between permanent deformation and
+    /// health loss. Returns the health damage to apply; mutates the
+    /// state's deformation. Brittle materials deform ~never.
+    private static func splitDamage(_ def: MaterialDef, state st: inout VoxelState,
+                                    energyKJ: Float, effT: Float) -> Float {
+        let rawDamage = energyKJ / effT
+        if st.deformation >= 1 { return rawDamage }
+        let deformShare = (1 - def.brittleness) * 0.55
+        st.deformation = min(1, st.deformation + rawDamage * deformShare * 0.8)
+        return rawDamage * (1 - deformShare)
     }
 
     /// Apply impact energy to a static-world voxel. Returns true if it fractured.
@@ -37,11 +65,13 @@ public enum DamageSystem {
         let def = MaterialDB.def(id)
         if def.toughness >= 1e6 { return false } // bedrock & fluids don't fracture
         var st = world.state(at: cell)
+        // Deformed voxels are already buckled: they absorb less.
+        let effT = effectiveToughness(def) * (1 - 0.5 * st.deformation)
         // Energy the voxel can still absorb before fracturing. The excess
         // after fracture is what's left over — it must NOT scale with the
         // overshoot, or crack propagation grows quadratically and never ends.
-        let absorbed = effectiveToughness(def) * max(st.health, 0)
-        st.health -= energyKJ / effectiveToughness(def)
+        let absorbed = effT * max(st.health, 0)
+        st.health -= splitDamage(def, state: &st, energyKJ: energyKJ, effT: effT)
         if st.health > 0 {
             world.setState(at: cell, st)
             if energyKJ > 0.4 {
@@ -62,8 +92,9 @@ public enum DamageSystem {
         let def = MaterialDB.def(id)
         if def.toughness >= 1e6 { return false }
         var st = body.state(atLocal: local)
-        let absorbed = effectiveToughness(def) * max(st.health, 0)
-        st.health -= energyKJ / effectiveToughness(def)
+        let effT = effectiveToughness(def) * (1 - 0.5 * st.deformation)
+        let absorbed = effT * max(st.health, 0)
+        st.health -= splitDamage(def, state: &st, energyKJ: energyKJ, effT: effT)
         if st.health > 0 {
             body.setState(atLocal: local, st)
             if energyKJ > 0.4 {
@@ -153,6 +184,29 @@ public enum DamageSystem {
                 }
             }
         }
+        // Heat: flammable voxels that survived the blast inside the heat
+        // radius are pushed past their ignition point — whether they
+        // actually catch is then the thermal system's business (§9/§10
+        // secondary effects, not a canned animation).
+        let heatRadius = radius * 0.9
+        let hrCells = Int(ceil(heatRadius / World.voxelSize))
+        for dx in -hrCells...hrCells {
+            for dy in -hrCells...hrCells {
+                for dz in -hrCells...hrCells {
+                    let cell = centreCell + IV3(dx, dy, dz)
+                    let id = world.get(cell)
+                    if id == 0 { continue }
+                    let def = MaterialDB.def(id)
+                    guard let ig = def.ignitionPoint, def.flammability > 0.25 else { continue }
+                    if World.centre(of: cell).distance(to: centre) > heatRadius { continue }
+                    var st = world.state(at: cell)
+                    if st.temperature < ig + 60 {
+                        st.temperature = ig + 60
+                        world.setState(at: cell, st)
+                    }
+                }
+            }
+        }
         // Bodies: impulse + local damage.
         for body in sim.bodies {
             let d = body.position.distance(to: centre)
@@ -167,7 +221,7 @@ public enum DamageSystem {
                 ($0, body.worldCentre(of: $0).distance(to: centre))
             }
             locals.sort { $0.1 < $1.1 }
-            for (local, dist) in locals.prefix(24) {
+            for (local, dist) in locals.prefix(48) {
                 if dist > radius { break }
                 let f = max(0, 1 - dist / radius)
                 impactBody(sim, body: body, local: local, energyKJ: powerKJ * f * f, soundAt: centre)
