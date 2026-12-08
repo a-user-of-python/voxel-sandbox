@@ -239,8 +239,17 @@ The v1.0 text overstated the shipped app in these places; corrected:
 
 - CI: GitHub Actions on standard `macos-26` only — `swift test`, then
   unsigned archive → IPA artifact. No secrets, no certificates.
-- Tests: the original 20 (updated for 0.25 m voxels) plus
+- **GitHub Actions run 47960607296 (2026-12-07) is fully green: all
+  52 tests pass** (the original 20, updated for 0.25 m voxels, plus
   `VoxelSizeTests`, `MesherTests`, `PlayerTests`, `CatalogTests`,
-  `ToolAuditTests`, `AcceptanceTests`, `WeaponsTests`.
+  `ToolAuditTests`, `AcceptanceTests`, `WeaponsTests`), the unsigned
+  archive builds, and the IPA artifact was produced and verified
+  (bundle `com.user.voxelsandbox`, version 1.1, build 2).
+- The fix loop took four rounds; the instructive failures: blueprint
+  components defaulted to off (dead wings/control surfaces — the
+  flight blocker), thrust applied at the component voxel tumbled the
+  plane, settled debris sank into the ground and never re-deposited,
+  and a shell detonated on thin wood because penetration didn't
+  account for the deformation split.
 - Device performance and feel remain unmeasured by CI; the user's
   device verdict is the final word, as v1.0 proved.
