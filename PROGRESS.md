@@ -138,7 +138,7 @@ the sim and the UI both read.
 | Blast on dirt → localized crater, debris settles back as voxels | Pass | `WeaponsTests.testBlastCratersDirtAndDebrisSettles` (voxel count rises again after settling) |
 | Same blast vs steel structure → damaged + deformed, not cratered | Pass | `WeaponsTests.testBlastDentsSteelWithoutCratering` |
 | Blast on bedrock → unharmed | Pass (kept from v1.0) | `testBlastCratersButSparesBedrock` |
-| Cannon shell through thin wood → punches through, continues, later detonates | Pass | `WeaponsTests.testShellPunchesThroughWood` (wood and the glass behind it destroyed, blast event logged) |
+| Cannon shell through thin wood → punches through, continues, later detonates | Pass | `WeaponsTests.testShellPunchesThroughWood` (wood punched through, glass pane behind it fractured — asserted via the fracture event, since settled debris can legitimately re-deposit into the hole — and the spent shell detonates) |
 | Same shell vs thick steel → stopped, localized damage only | Pass | `WeaponsTests.testShellStopsOnThickSteel` (first plate gone, second damaged, third and the glass behind intact) |
 | Blaster bolt → material-scaled damage | Pass | `WeaponsTests.testBlasterBoltMaterialResponse`: glass shatters with neighbour propagation; wood survives at ~half health; steel keeps >90% health with visible deformation |
 | Blast ignites nearby flammables through the thermal system | Pass | `WeaponsTests.testBlastIgnitesNearbyWood` |
