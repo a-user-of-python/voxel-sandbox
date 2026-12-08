@@ -130,4 +130,54 @@ public enum MaterialDB {
     public static func def(forKey key: String) -> MaterialDef? { byKey[key] }
     public static var count: Int { all.count }
     public static func isSolid(_ id: UInt16) -> Bool { id != air && def(id).phase == .solid }
+
+    /// Full-text search over name, formula and key ("aluminum" accepted
+    /// as a spelling of aluminium).
+    public static func search(_ query: String) -> [MaterialDef] {
+        let q = query.lowercased()
+        if q.isEmpty { return all }
+        let needle = q == "aluminum" ? "aluminium" : q
+        return all.filter {
+            $0.name.lowercased().contains(needle) || $0.formula.lowercased().contains(needle)
+                || $0.key.contains(needle)
+        }
+    }
+
+    // MARK: - Periodic grouping (material browser sections, v1.1)
+
+    /// Periodic-table group of an element, from its atomic number. The
+    /// browser groups the 118 elements by these; compounds keep their
+    /// MaterialCategory class sections.
+    public static func periodicGroup(atomicNumber z: Int) -> PeriodicGroup? {
+        switch z {
+        case 3, 11, 19, 37, 55, 87: return .alkaliMetal
+        case 4, 12, 20, 38, 56, 88: return .alkalineEarthMetal
+        case 21...30, 39...48, 72...80, 104...112: return .transitionMetal
+        case 13, 31, 49, 50, 81, 82, 83, 84, 113, 114, 115, 116: return .postTransitionMetal
+        case 5, 14, 32, 33, 51, 52: return .metalloid
+        case 1, 6, 7, 8, 15, 16, 34: return .reactiveNonmetal
+        case 9, 17, 35, 53, 85, 117: return .halogen
+        case 2, 10, 18, 36, 54, 86, 118: return .nobleGas
+        case 57...71: return .lanthanide
+        case 89...103: return .actinide
+        default: return nil
+        }
+    }
+    public static func periodicGroup(of def: MaterialDef) -> PeriodicGroup? {
+        def.atomicNumber > 0 ? periodicGroup(atomicNumber: def.atomicNumber) : nil
+    }
+}
+
+/// Browser sections for the element half of the catalog.
+public enum PeriodicGroup: String, CaseIterable {
+    case alkaliMetal = "Alkali metals"
+    case alkalineEarthMetal = "Alkaline earth metals"
+    case transitionMetal = "Transition metals"
+    case postTransitionMetal = "Post-transition metals"
+    case metalloid = "Metalloids"
+    case reactiveNonmetal = "Reactive non-metals"
+    case halogen = "Halogens"
+    case nobleGas = "Noble gases"
+    case lanthanide = "Lanthanides"
+    case actinide = "Actinides"
 }
