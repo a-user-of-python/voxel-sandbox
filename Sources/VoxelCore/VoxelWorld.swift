@@ -8,14 +8,48 @@
 import Foundation
 
 /// Dynamic per-voxel state, stored only for voxels that differ from default.
-public struct VoxelState: Codable, Equatable {
+public struct VoxelState: Equatable {
     public var temperature: Float = World.ambientTemperature  // K
     public var health: Float = 1                              // 1 = undamaged
     public var phaseOverride: UInt8 = 0                       // 0 none, 1 molten, 2 vaporised
     public var burnTime: Float = 0                            // seconds of combustion left
+    /// Permanent dent/compression from sub-fracture impacts (spec §10
+    /// deformation model): 0 = pristine, 1 = fully buckled/compressed.
+    /// Ductile materials accumulate this instead of losing health; it
+    /// darkens and insets the rendered voxel and weakens it (see
+    /// DamageSystem). Brittle materials do not deform — they crack.
+    public var deformation: Float = 0
+    /// Emissive glow 0...1 (powered lamps), written by ElectricSystem.
+    public var emissive: Float = 0
     public init() {}
     public var isDefault: Bool {
-        temperature == World.ambientTemperature && health == 1 && phaseOverride == 0 && burnTime == 0
+        temperature == World.ambientTemperature && health == 1 && phaseOverride == 0
+            && burnTime == 0 && deformation == 0 && emissive == 0
+    }
+}
+
+// Manual Codable so v1.0 saves (which lack deformation/emissive) still load.
+extension VoxelState: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case temperature, health, phaseOverride, burnTime, deformation, emissive
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        temperature = try c.decodeIfPresent(Float.self, forKey: .temperature) ?? World.ambientTemperature
+        health = try c.decodeIfPresent(Float.self, forKey: .health) ?? 1
+        phaseOverride = try c.decodeIfPresent(UInt8.self, forKey: .phaseOverride) ?? 0
+        burnTime = try c.decodeIfPresent(Float.self, forKey: .burnTime) ?? 0
+        deformation = try c.decodeIfPresent(Float.self, forKey: .deformation) ?? 0
+        emissive = try c.decodeIfPresent(Float.self, forKey: .emissive) ?? 0
+    }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(temperature, forKey: .temperature)
+        try c.encode(health, forKey: .health)
+        try c.encode(phaseOverride, forKey: .phaseOverride)
+        try c.encode(burnTime, forKey: .burnTime)
+        try c.encode(deformation, forKey: .deformation)
+        try c.encode(emissive, forKey: .emissive)
     }
 }
 
@@ -60,8 +94,14 @@ public struct RayHit {
 
 public final class World {
     /// Edge length of one voxel in metres. All physics uses metres.
-    public static let voxelSize: Float = 0.5
+    /// v1.1: 0.25 m — the user's on-device verdict was that the v1.0
+    /// 0.5 m voxels felt too big. Pinned by a unit test.
+    public static let voxelSize: Float = 0.25
     public static let voxelVolume: Float = voxelSize * voxelSize * voxelSize
+    /// How close (metres) a settling body's voxel centres must be to cell
+    /// centres for the body to dock back into the static world. Relative
+    /// to voxel size so it scales with the grid.
+    public static let dockTolerance: Float = voxelSize * 0.3
     public static let ambientTemperature: Float = 293
     public static let minY = 0
     public static let maxY = 255
@@ -142,6 +182,9 @@ public final class World {
         if l.z == Chunk.size - 1 { dirtyChunks.insert(cc + IV3(0, 0, 1)) }
     }
     public func markAllDirty() { dirtyChunks.formUnion(chunks.keys) }
+    /// Flag a cell's chunk (and border neighbours) for mesh rebuild after
+    /// a state-only visual change, e.g. a lamp's emissive glow changing.
+    public func noteVisualChange(at cell: IV3) { markDirty(at: cell) }
 
     // MARK: - State
     public func state(at cell: IV3) -> VoxelState { states[cell] ?? VoxelState() }
@@ -168,24 +211,37 @@ public final class World {
     }
 
     // MARK: - Flat test world (spec §3: broad, flat, undamaged)
-    /// Ground footprint in cells: x,z in [-64, 63]; layers: y=0 bedrock,
-    /// y=1 stone, y=2..3 dirt. Top surface is y=3's top face.
-    public static let groundHalf = 64
-    public static let groundTopY = 3
+    /// Ground footprint in cells: x,z in [-128, 127] — the same ~64 m
+    /// across as v1.0, at twice the resolution. Layers keep the same
+    /// physical thicknesses as v1.0: y=0..1 bedrock (0.5 m), y=2..3
+    /// stone (0.5 m), y=4..7 dirt (1 m). Top surface is y=7's top face
+    /// at height 2.0 m.
+    public static let groundHalf = 128
+    public static let groundTopY = 7
+    /// Material key the flat generator puts at a given ground layer.
+    public static func groundMaterialKey(atY y: Int) -> String? {
+        switch y {
+        case 0...1: return "bedrock"
+        case 2...3: return "stone"
+        case 4...7: return "dirt"
+        default: return nil
+        }
+    }
     public static func makeFlat() -> World {
         let w = World()
         let bedrock = MaterialDB.id(forKey: "bedrock")!
         let stone = MaterialDB.id(forKey: "stone")!
         let dirt = MaterialDB.id(forKey: "dirt")!
-        for cx in -4...3 {
-            for cz in -4...3 {
+        for cx in -8...7 {
+            for cz in -8...7 {
                 let chunk = Chunk()
                 for x in 0..<Chunk.size {
                     for z in 0..<Chunk.size {
                         chunk.set(x, 0, z, bedrock)
-                        chunk.set(x, 1, z, stone)
-                        chunk.set(x, 2, z, dirt)
-                        chunk.set(x, 3, z, dirt)
+                        chunk.set(x, 1, z, bedrock)
+                        chunk.set(x, 2, z, stone)
+                        chunk.set(x, 3, z, stone)
+                        for y in 4...7 { chunk.set(x, y, z, dirt) }
                     }
                 }
                 w.chunks[IV3(cx, 0, cz)] = chunk
