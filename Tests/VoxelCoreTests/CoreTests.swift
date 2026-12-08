@@ -559,9 +559,11 @@ final class ToolAuditTests: XCTestCase {
             return XCTFail("Drive must possess the stamped car, got \(outcome)")
         }
         let body = sim.body(id: bodyId)!
+        print("AUDIT CAR voxels=\(body.voxels.count) mass=\(body.mass) comps=\(body.components.count)")
         let start = body.position
         body.control.throttle = 1
         step(sim, seconds: 4)
+        print("AUDIT CAR end pos=\(body.position) vel=\(body.velocity)")
         XCTAssertNotNil(sim.body(id: bodyId), "car must not dock away while possessed")
         let moved = (body.position - start)
         let horizontal = (moved.x * moved.x + moved.z * moved.z).squareRoot()
@@ -1013,6 +1015,7 @@ final class PlaySessionTests: XCTestCase {
             return XCTFail("session: Drive must possess the car, got \(outcome)")
         }
         let car = sim.body(id: bodyId)!
+        print("SESSION CAR voxels=\(car.voxels.count) mass=\(car.mass) comps=\(car.components.count)")
         let carStart = car.position
         car.control.throttle = 1
         step(sim, seconds: 4)
