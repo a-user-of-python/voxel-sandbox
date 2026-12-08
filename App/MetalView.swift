@@ -2,8 +2,9 @@ import SwiftUI
 import MetalKit
 
 /// MTKView wrapper with touch controls (spec §13, adapted):
-/// - one-finger drag: orbit the camera
-/// - two-finger drag: pan the focus point; pinch: zoom
+/// - Fly mode: one-finger drag orbits, two-finger drag pans, pinch zooms
+/// - Player mode: one-finger drag on the right side looks around (the
+///   left side carries the SwiftUI joystick); pinch/pan are inert
 /// - tap: apply the current tool at that point
 /// - long press: inspect the voxel at that point
 struct MetalView: UIViewRepresentable {
@@ -66,29 +67,43 @@ struct MetalView: UIViewRepresentable {
             guard let renderer else { return }
             let t = g.translation(in: g.view)
             g.setTranslation(.zero, in: g.view)
-            renderer.camera.yaw -= Float(t.x) * 0.005
-            renderer.camera.pitch = max(-1.2, min(1.45, renderer.camera.pitch + Float(t.y) * 0.005))
+            MainActor.assumeIsolated {
+                if controller.usesPlayerView {
+                    controller.applyLook(dx: Float(t.x), dy: Float(t.y))
+                } else {
+                    let sens = 0.005 * controller.settings.lookSensitivity
+                        * (controller.settings.precisionMode ? 0.35 : 1)
+                    renderer.camera.yaw -= Float(t.x) * sens
+                    renderer.camera.pitch = max(-1.2, min(1.45, renderer.camera.pitch + Float(t.y) * sens))
+                }
+            }
         }
 
         @objc func pan(_ g: UIPanGestureRecognizer) {
             guard let renderer else { return }
             let t = g.translation(in: g.view)
             g.setTranslation(.zero, in: g.view)
-            let cam = renderer.camera
-            let fwd = cam.forward
-            var right = simd_cross(fwd, SIMD3<Float>(0, 1, 0))
-            if simd_length(right) < 0.001 { right = SIMD3<Float>(1, 0, 0) }
-            right = simd_normalize(right)
-            let upv = simd_cross(right, fwd)
-            let scale = cam.distance * 0.0016
-            renderer.camera.target -= right * Float(t.x) * scale
-            renderer.camera.target += upv * Float(t.y) * scale
+            MainActor.assumeIsolated {
+                if controller.usesPlayerView { return }
+                let cam = renderer.camera
+                let fwd = cam.forward
+                var right = simd_cross(fwd, SIMD3<Float>(0, 1, 0))
+                if simd_length(right) < 0.001 { right = SIMD3<Float>(1, 0, 0) }
+                right = simd_normalize(right)
+                let upv = simd_cross(right, fwd)
+                let scale = cam.distance * 0.0016
+                renderer.camera.target -= right * Float(t.x) * scale
+                renderer.camera.target += upv * Float(t.y) * scale
+            }
         }
 
         @objc func pinch(_ g: UIPinchGestureRecognizer) {
             guard let renderer else { return }
-            renderer.camera.distance = max(4, min(160, renderer.camera.distance / Float(g.scale)))
-            g.scale = 1
+            MainActor.assumeIsolated {
+                if controller.usesPlayerView { return }
+                renderer.camera.distance = max(4, min(160, renderer.camera.distance / Float(g.scale)))
+                g.scale = 1
+            }
         }
 
         @objc func tap(_ g: UITapGestureRecognizer) {
