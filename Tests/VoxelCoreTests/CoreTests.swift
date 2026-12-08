@@ -1018,7 +1018,7 @@ final class PlaySessionTests: XCTestCase {
         step(sim, seconds: 4)
         let carMoved = (car.position - carStart)
         XCTAssertGreaterThan((carMoved.x * carMoved.x + carMoved.z * carMoved.z).squareRoot(), 1.0,
-                             "session: the car drives")
+                             "session: the car drives; start \(carStart) end \(car.position) vel \(car.velocity) power \(car.powerFactor) wheelContact \(car.wheelContact) asleep \(car.asleep)")
 
         // 4. Blast the wooden structure: voxels go, debris flies.
         let before = sim.world.totalVoxels
