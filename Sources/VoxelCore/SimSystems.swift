@@ -149,35 +149,18 @@ public enum VehicleSystem {
                     body.applyForce(facingWorld * thrust, at: body.position, dt: dt)
                 }
             case .motor:
-                // Wheel drive: force applied at the grounded wheels'
-                // contact patches — as this comment always claimed but
-                // the code did NOT do through v1.2's first builds (it
-                // applied the force at the centre of mass). At the COM,
-                // the forward drive force and the backward ground
-                // friction ~0.4 m below it form a couple that pitches
-                // the car nose-down under power until the chassis digs
-                // in and full-friction ground scrape brakes it to a
-                // crawl (measured in CI: the acceptance car covered
-                // 2.7 m in 4 s decaying to 0.13 m/s; a scripted session
-                // car managed 0.8 m). Applied at the patch, drive and
-                // friction share a line of action and the couple
-                // cancels — the car just drives.
+                // Wheel drive: force applied through the centre of mass.
                 // (Multiplier raised in v1.1: at ×3 a car could not
                 // overcome its own contact friction and never moved.)
+                // v1.2 tried applying the force at the wheel contact
+                // patches instead; CI showed that made things worse
+                // (yaw drift, deeper settling) — the real brake on the
+                // car was never the force line, it was phantom side
+                // contacts in the collision solver (see the contact
+                // normal note in Simulation.collideBodyWithWorld).
                 if abs(input.throttle) > 0.01 && pf > 0 && body.wheelContact {
                     let fwd = body.orientation.rotate(V3(0, 0, 1))
-                    let upW = body.orientation.rotate(V3(0, 1, 0))
-                    let total = comp.power * 6.0 * input.throttle * pf
-                    let wheels = body.components.filter { $0.value.kind == .wheel }
-                    if wheels.isEmpty {
-                        body.applyForce(fwd * total, at: body.position, dt: dt)
-                    } else {
-                        let each = fwd * (total / Float(wheels.count))
-                        for (wlocal, _) in wheels {
-                            let patch = body.worldCentre(of: wlocal) - upW * (World.voxelSize * 0.5)
-                            body.applyForce(each, at: patch, dt: dt)
-                        }
-                    }
+                    body.applyForce(fwd * (comp.power * 6.0 * input.throttle * pf), at: body.position, dt: dt)
                 }
             case .wing:
                 // Lift perpendicular to airflow, drag along it.
