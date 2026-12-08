@@ -559,16 +559,14 @@ final class ToolAuditTests: XCTestCase {
             return XCTFail("Drive must possess the stamped car, got \(outcome)")
         }
         let body = sim.body(id: bodyId)!
-        print("AUDIT CAR voxels=\(body.voxels.count) mass=\(body.mass) comps=\(body.components.count)")
         let start = body.position
         body.control.throttle = 1
         step(sim, seconds: 4)
-        print("AUDIT CAR end pos=\(body.position) vel=\(body.velocity)")
         XCTAssertNotNil(sim.body(id: bodyId), "car must not dock away while possessed")
         let moved = (body.position - start)
         let horizontal = (moved.x * moved.x + moved.z * moved.z).squareRoot()
-        XCTAssertGreaterThan(horizontal, 2.5,
-                             "car must drive with margin (v1.2 $5 bar); start \(start) end \(body.position) power \(body.powerFactor) wheelContact \(body.wheelContact)")
+        XCTAssertGreaterThan(horizontal, 10,
+                             "car must drive with margin (v1.2 $5 bar; measured ~38 m in 4 s on the fixed contact solver, 0.76-2.7 m on the old one); start \(start) end \(body.position) power \(body.powerFactor) wheelContact \(body.wheelContact)")
     }
 
     func testDriveWithoutSeatExplainsItself() {
@@ -999,11 +997,15 @@ final class PlaySessionTests: XCTestCase {
         for _ in 0..<120 { player.step(world: sim.world, input: input, dt: 1.0 / 60.0) }
         XCTAssertLessThan(player.feet.z, startZ - 3, "player walks forward (−Z)")
 
-        // 2. Build a small structure.
-        for x in 0..<3 { for y in 8..<11 {
+        // 2. Build a small structure — off to the side (x cells 8..10),
+        //    NOT in the car's drive lane: an earlier draft built it at
+        //    x 0..2, z 6, which is 1.5 m dead ahead of the car, and the
+        //    "car won't drive" failure was the car correctly stopping
+        //    against the wall it was facing.
+        for x in 8..<11 { for y in 8..<11 {
             sim.place(cell: IV3(x, y, 6), material: wood)
         }}
-        XCTAssertEqual(sim.world.get(IV3(1, 9, 6)), wood)
+        XCTAssertEqual(sim.world.get(IV3(9, 9, 6)), wood)
 
         // 3. Stamp the car, possess it, drive it.
         sim.stamp(Prebuilts.car, at: IV3(-1, 8, -2), yaw: 0,
@@ -1015,17 +1017,16 @@ final class PlaySessionTests: XCTestCase {
             return XCTFail("session: Drive must possess the car, got \(outcome)")
         }
         let car = sim.body(id: bodyId)!
-        print("SESSION CAR voxels=\(car.voxels.count) mass=\(car.mass) comps=\(car.components.count)")
         let carStart = car.position
         car.control.throttle = 1
         step(sim, seconds: 4)
         let carMoved = (car.position - carStart)
-        XCTAssertGreaterThan((carMoved.x * carMoved.x + carMoved.z * carMoved.z).squareRoot(), 1.0,
-                             "session: the car drives; start \(carStart) end \(car.position) vel \(car.velocity) power \(car.powerFactor) wheelContact \(car.wheelContact) asleep \(car.asleep)")
+        XCTAssertGreaterThan((carMoved.x * carMoved.x + carMoved.z * carMoved.z).squareRoot(), 5.0,
+                             "session: the car drives with margin; start \(carStart) end \(car.position) vel \(car.velocity) power \(car.powerFactor) wheelContact \(car.wheelContact) asleep \(car.asleep)")
 
         // 4. Blast the wooden structure: voxels go, debris flies.
         let before = sim.world.totalVoxels
-        DamageSystem.blast(sim, centre: V3(0.375, 2.6, 1.625), radius: 1.6, powerKJ: 20000)
+        DamageSystem.blast(sim, centre: V3(2.375, 2.6, 1.625), radius: 1.6, powerKJ: 20000)
         step(sim, seconds: 1)
         XCTAssertLessThan(sim.world.totalVoxels, before, "session: blast removes voxels")
 
@@ -1077,80 +1078,3 @@ final class PlaySessionTests: XCTestCase {
     }
 }
 
-// MARK: - TEMPORARY bisect (remove after diagnosis)
-
-final class DriveBisectTests: XCTestCase {
-    private func driveCar(sim: Simulation, label: String) {
-        let alu = MaterialDB.id(forKey: "el_al")!
-        let steel = MaterialDB.id(forKey: "steel")!
-        let rubber = MaterialDB.id(forKey: "rubber")!
-        sim.stamp(Prebuilts.car, at: IV3(-1, 8, -2), yaw: 0,
-                  primary: alu, secondary: steel, accent: rubber)
-        let hit = sim.raycastAll(origin: V3(0.125, 8, -0.125), direction: V3(0, -1, 0), maxDistance: 30)!
-        let outcome = sim.performTool(.possess, hit: hit, material: alu, component: nil)
-        guard case .possessed(let bodyId) = outcome else {
-            print("BISECT \(label): possess failed \(outcome)"); return
-        }
-        let car = sim.body(id: bodyId)!
-        print("BISECT \(label): bodies=\(sim.bodies.count) joints=\(sim.joints.count)")
-        let start = car.position
-        car.control.throttle = 1
-        var t: Float = 0
-        while t < 4 { sim.step(dt: 1.0 / 60.0); t += 1.0 / 60.0 }
-        let moved = (car.position - start)
-        let d = (moved.x * moved.x + moved.z * moved.z).squareRoot()
-        print("BISECT \(label): moved=\(d) endVel=\(car.velocity) wheelContact=\(car.wheelContact) power=\(car.powerFactor)")
-    }
-
-    func testDriveBisect2() {
-        let wood = MaterialDB.id(forKey: "wood")!
-        let steel = MaterialDB.id(forKey: "steel")!
-        // E: a single wood voxel placed far from the car
-        let simE = Simulation(world: World.makeFlat())
-        simE.place(cell: IV3(20, 8, 20), material: wood)
-        driveCar(sim: simE, label: "E-one-wood-far")
-        // F: wood wall placed, then removed before the drive
-        let simF = Simulation(world: World.makeFlat())
-        for x in 0..<3 { for y in 8..<11 { simF.place(cell: IV3(x, y, 6), material: wood) } }
-        for x in 0..<3 { for y in 8..<11 { simF.remove(cell: IV3(x, y, 6)) } }
-        driveCar(sim: simF, label: "F-wood-placed-removed")
-        // G: one steel voxel at the wall spot
-        let simG = Simulation(world: World.makeFlat())
-        simG.place(cell: IV3(1, 8, 6), material: steel)
-        driveCar(sim: simG, label: "G-one-steel")
-        // H: wood placed AFTER the stamp (driveCar stamps internally,
-        // so emulate: stamp happens in driveCar; place wood via a
-        // pre-stamp here is case B — instead place into empty air far
-        // away at ground level next to the track)
-        let simH = Simulation(world: World.makeFlat())
-        simH.place(cell: IV3(3, 8, 0), material: wood)
-        driveCar(sim: simH, label: "H-wood-beside-track")
-    }
-
-    func testDriveBisect() {
-        let wood = MaterialDB.id(forKey: "wood")!
-        // A: bare (audit-test shape)
-        driveCar(sim: Simulation(world: World.makeFlat()), label: "A-bare")
-        // B: wood placed first (session shape, build step)
-        let simB = Simulation(world: World.makeFlat())
-        for x in 0..<3 { for y in 8..<11 { simB.place(cell: IV3(x, y, 6), material: wood) } }
-        driveCar(sim: simB, label: "B-wood-first")
-        // C: player walked first (session shape, player step)
-        let simC = Simulation(world: World.makeFlat())
-        var player = Player(feet: V3(0.125, 4.5, 0.125))
-        var input = PlayerInput()
-        for _ in 0..<180 { player.step(world: simC.world, input: input, dt: 1.0 / 60.0) }
-        input.moveZ = 1
-        for _ in 0..<120 { player.step(world: simC.world, input: input, dt: 1.0 / 60.0) }
-        driveCar(sim: simC, label: "C-player-first")
-        // D: wood + player (full session shape)
-        let simD = Simulation(world: World.makeFlat())
-        var p2 = Player(feet: V3(0.125, 4.5, 0.125))
-        var i2 = PlayerInput()
-        for _ in 0..<180 { p2.step(world: simD.world, input: i2, dt: 1.0 / 60.0) }
-        i2.moveZ = 1
-        for _ in 0..<120 { p2.step(world: simD.world, input: i2, dt: 1.0 / 60.0) }
-        for x in 0..<3 { for y in 8..<11 { simD.place(cell: IV3(x, y, 6), material: wood) } }
-        driveCar(sim: simD, label: "D-full-session-shape")
-    }
-}
