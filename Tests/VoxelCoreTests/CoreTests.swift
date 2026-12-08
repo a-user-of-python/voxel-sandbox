@@ -805,8 +805,11 @@ final class WeaponsTests: XCTestCase {
         for y in 8...11 { sim.place(cell: IV3(16, y, 20), material: steel) }
         var cannon = Component(kind: .cannon, facing: .posX); cannon.power = 2000; cannon.on = true
         sim.placeComponent(cell: IV3(16, 12, 20), material: steel, component: cannon)
-        for y in 8...14 { sim.place(cell: IV3(40, y, 20), material: wood) }
-        for y in 8...12 { sim.place(cell: IV3(46, y, 20), material: glass) }
+        // Wide wall/pane (z 16...24): punching one cell must not orphan
+        // the cells above it — a 1-cell-wide column would just drop and
+        // re-dock into the hole, hiding the punch-through.
+        for z in 16...24 { for y in 8...14 { sim.place(cell: IV3(40, y, z), material: wood) } }
+        for z in 16...24 { for y in 8...12 { sim.place(cell: IV3(46, y, z), material: glass) } }
         sim.interact(body: nil, at: IV3(16, 12, 20))
         XCTAssertEqual(sim.projectiles.count, 1)
         step(sim, seconds: 2)
@@ -894,7 +897,11 @@ final class WeaponsTests: XCTestCase {
         // kJ capacity) but inside the heat radius.
         DamageSystem.blast(sim, centre: V3(7.425, 2.125, 5.125), radius: 1.6, powerKJ: 20)
         step(sim, seconds: 2)
-        let inWorld = sim.world.state(at: cell).burnTime > 0
+        // The blast also fractures the dirt under the wood, so the wood
+        // may end up detached or docked a cell lower — what matters is
+        // that it is burning somewhere (it is the only flammable voxel
+        // in the scene).
+        let inWorld = sim.world.states.values.contains { $0.burnTime > 0 }
         let inBody = sim.bodies.contains { $0.states.values.contains { $0.burnTime > 0 } }
         XCTAssertTrue(inWorld || inBody, "wood near a blast catches fire through the thermal system")
     }
