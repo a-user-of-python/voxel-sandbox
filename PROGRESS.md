@@ -357,17 +357,21 @@ The v1.0 text overstated the shipped app in these places; corrected:
 
 - CI: GitHub Actions on standard `macos-26` only — `swift test`, then
   unsigned archive → IPA artifact. No secrets, no certificates.
-- **GitHub Actions run 47960607296 (2026-12-07) is fully green: all
-  52 tests pass** (the original 20, updated for 0.25 m voxels, plus
-  `VoxelSizeTests`, `MesherTests`, `PlayerTests`, `CatalogTests`,
-  `ToolAuditTests`, `AcceptanceTests`, `WeaponsTests`), the unsigned
-  archive builds, and the IPA artifact was produced and verified
-  (bundle `com.user.voxelsandbox`, version 1.1, build 2).
-- The fix loop took four rounds; the instructive failures: blueprint
-  components defaulted to off (dead wings/control surfaces — the
-  flight blocker), thrust applied at the component voxel tumbled the
-  plane, settled debris sank into the ground and never re-deposited,
-  and a shell detonated on thin wood because penetration didn't
-  account for the deformation split.
+- **v1.2 shipping run: GitHub Actions run 47969906639 (2026-12-07) is
+  fully green on the shipping code commit: all 59 tests pass** (54
+  VoxelCoreTests + 5 VoxelRenderTests, including the offscreen Metal
+  render gate), the unsigned archive builds, and the IPA artifact was
+  produced and verified (bundle `com.user.voxelsandbox`, version 1.2,
+  build 3). The render gate's failing evidence on the v1.1 state is
+  run 47966438195. (A follow-up commit bumps only this file and the
+  app's Info.plist version strings; the code is identical.)
+- The v1.2 fix loop's instructive failures: the session test's wall
+  stood in the car's drive lane (a test bug, not a game bug — found by
+  a four-way bisect); the contact solver's min-axis normal made
+  rolling wheels crash into the ground every 0.25 m; a first archive
+  failed on two wrong API names in the new first-launch code, which
+  the host tests could not see because the app target isn't typechecked
+  by `swift test` — the archive step is part of the gate for exactly
+  this reason.
 - Device performance and feel remain unmeasured by CI; the user's
-  device verdict is the final word, as v1.0 proved.
+  device verdict is the final word, as v1.0 and v1.1 proved.
