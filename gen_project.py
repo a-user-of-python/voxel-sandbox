@@ -19,7 +19,8 @@ CORE_FILES = [
     "Math3D.swift", "Material.swift", "ElementData.swift", "CompoundData.swift",
     "VoxelWorld.swift", "Components.swift", "Body.swift", "Particles.swift",
     "Events.swift", "Damage.swift", "Simulation.swift", "SimSystems.swift",
-    "Blueprint.swift", "SaveGame.swift",
+    "Blueprint.swift", "SaveGame.swift", "Mesher.swift", "Player.swift",
+    "ToolActions.swift",
 ]
 
 def uuid_for(seed):
@@ -96,10 +97,10 @@ e(f'\t\t{proj_uuid} = {{isa = PBXProject; attributes = {{TargetAttributes = {{{t
 
 # Configurations
 PROJ_SETTINGS = 'ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; SWIFT_VERSION = 5.0;'
-TARGET_SETTINGS = ('CODE_SIGN_IDENTITY = ""; CURRENT_PROJECT_VERSION = 1; GENERATE_INFOPLIST_FILE = NO; '
+TARGET_SETTINGS = ('CODE_SIGN_IDENTITY = ""; CURRENT_PROJECT_VERSION = 2; GENERATE_INFOPLIST_FILE = NO; '
                    'INFOPLIST_FILE = App/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 17.0; '
                    'SDKROOT = iphoneos; SUPPORTED_PLATFORMS = iphoneos; '
-                   'LD_RUNPATH_SEARCH_PATHS = ("@executable_path/Frameworks"); MARKETING_VERSION = 1.0; '
+                   'LD_RUNPATH_SEARCH_PATHS = ("@executable_path/Frameworks"); MARKETING_VERSION = 1.1; '
                    'PRODUCT_BUNDLE_IDENTIFIER = com.user.voxelsandbox; PRODUCT_NAME = "$(TARGET_NAME)"; '
                    'SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2";')
 for cuuid, name in [(debug_proj, "Debug"), (release_proj, "Release")]:
