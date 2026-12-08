@@ -65,6 +65,46 @@ public enum ComponentKind: String, Codable, CaseIterable {
         default: return 0
         }
     }
+    /// One-line explanation shown in the component picker and the
+    /// inspector, so every part says what it does before it is placed.
+    public var info: String {
+        switch self {
+        case .thruster: return "Pushes its vehicle along its facing when powered and throttled. Overheats under sustained full load."
+        case .motor: return "Drives wheels on its vehicle when powered. Throttle with the Drive panel."
+        case .wheel: return "Ground wheel. A vehicle moves when its wheels touch ground and a powered motor shares the body."
+        case .propeller: return "Produces thrust along its facing when powered and throttled."
+        case .wing: return "Generates lift perpendicular to the airflow once the vehicle is moving fast enough."
+        case .controlSurface: return "Applies pitch/roll/yaw torque from the pilot controls, scaled by airspeed."
+        case .battery: return "Supplies power to everything connected through conductive material or wires."
+        case .wire: return "Conducts power between components that are not otherwise connected."
+        case .toggleSwitch: return "Gates its whole power network. Use the Use tool on it to flip it on or off."
+        case .lamp: return "Lights up (glows) while its network is powered and the lamp is on. Toggle with Use."
+        case .sensor: return "Reports its vehicle's speed in the inspector."
+        case .seat: return "Control seat. Use the Drive tool on any voxel of an assembly with a seat to possess and drive it."
+        case .hinge: return "Revolute joint across its facing face; the two sides can rotate relative to each other."
+        case .slider: return "Prismatic joint across its facing face; the two sides can slide along the joint axis."
+        case .blastCharge: return "Game demolition charge. Use it to arm; it detonates shortly after with a radial blast."
+        case .cannon: return "Game cannon. Fires a heavy shell that punches through weak material and detonates on strong material."
+        case .blaster: return "Game blaster. Fires a fast energy bolt doing small, concentrated damage."
+        }
+    }
+}
+
+/// Abstract game-weapon numbers (spec §7). Invented game units only —
+/// shared by the simulation and the UI so the inspector/picker always
+/// quote the same figures the sim actually uses.
+public enum WeaponSpec {
+    /// Blaster bolt impact energy (kJ) for a weapon with this power setting.
+    public static func boltEnergyKJ(power: Float) -> Float { power * 0.0006 }
+    /// Cannon shell kinetic energy (kJ): what it can spend punching
+    /// through voxels before it detonates with what's left.
+    public static func shellEnergyKJ(power: Float) -> Float { power * 0.02 }
+    /// Blast radius (m) of a detonating shell.
+    public static let shellBlastRadius: Float = 1.0
+    /// Blast radius (m) of a blast charge.
+    public static let blastRadius: Float = 1.5
+    /// Blast power (kJ) a charge gets from the placement power setting.
+    public static func blastPowerKJ(powerSetting: Float) -> Float { powerSetting * 0.075 }
 }
 
 public struct Component: Codable, Equatable {
