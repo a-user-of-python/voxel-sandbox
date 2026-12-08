@@ -161,15 +161,16 @@ final class GameController: ObservableObject {
     /// wall further on to blast — the first minute teaches Drive and
     /// Explode by doing.
     private func placeStarter() {
-        applyStamp(Prebuilts.car, at: IV3(-1, 8, -18),
-                   primary: MaterialDB.id(forKey: "el_al")!,
-                   secondary: MaterialDB.id(forKey: "steel")!,
-                   accent: MaterialDB.id(forKey: "rubber")!)
-        applyStamp(Prebuilts.wallSection, at: IV3(-3, 8, -34),
-                   primary: MaterialDB.id(forKey: "brick")!,
-                   secondary: MaterialDB.id(forKey: "brick")!,
-                   accent: MaterialDB.id(forKey: "wood")!)
-        log("Starter set placed ahead of you: a car to drive and a wall to blast. The help card has the controls.")
+        let alu = MaterialDB.id(forKey: "el_al")!
+        let steel = MaterialDB.id(forKey: "steel")!
+        let rubber = MaterialDB.id(forKey: "rubber")!
+        let brick = MaterialDB.id(forKey: "brick")!
+        let wood = MaterialDB.id(forKey: "wood")!
+        sim.stamp(Prebuilts.car, at: IV3(-1, 8, -18), yaw: 0,
+                  primary: alu, secondary: steel, accent: rubber)
+        sim.stamp(Prebuilts.wallSection, at: IV3(-3, 8, -34), yaw: 0,
+                  primary: brick, secondary: brick, accent: wood)
+        notice = "Starter set placed ahead of you: a car to drive and a wall to blast. The help card has the controls."
     }
 
     func dismissHelp() {
