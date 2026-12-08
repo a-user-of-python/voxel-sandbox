@@ -291,10 +291,17 @@ public final class VoxelRenderer {
     public let commandQueue: MTLCommandQueue
 
     /// The winding the production build uses. v1.1 shipped `.clockwise`
-    /// on a convention argument; v1.2 sets this from offscreen render
-    /// test evidence (see Tests/VoxelRenderTests) — the constant and the
-    /// test that pins it change together, never separately.
-    public static var productionFrontFacing: MTLWinding = .clockwise
+    /// on a convention argument and the user's iPad rendered inside
+    /// out. v1.2 settles it with GPU evidence (CI run 47966438195):
+    /// rendered offscreen through this class, `.clockwise` showed the
+    /// diagnostic cube's far INNER faces (magenta/cyan/dark-green —
+    /// the device symptom), while `.counterClockwise` matched the
+    /// unculled depth-only reference pixel for pixel. Two hand
+    /// derivations disagreed with each other across v1.0/v1.1; the
+    /// render test is the authority now. This constant and the test
+    /// that pins it (Tests/VoxelRenderTests) change together, never
+    /// separately.
+    public static var productionFrontFacing: MTLWinding = .counterClockwise
     /// Winding used by THIS instance (tests may override for diagnosis).
     public var frontFacing: MTLWinding
     /// Cull mode used by this instance (`.back` in production; tests

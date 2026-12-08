@@ -10,8 +10,11 @@
 // the voxel; every stored normal points away from the voxel centre, and
 // cross(v1-v0, v2-v0) of each emitted triangle is a positive multiple of
 // the stored normal (asserted by MesherTests). The Metal renderer pairs
-// this with `setFrontFacing(.clockwise)` because Metal evaluates winding
-// in framebuffer (y-down) coordinates.
+// this with `setFrontFacing(.counterClockwise)` — settled by GPU
+// evidence, not derivation: the v1.2 offscreen render test rendered
+// the diagnostic cube both ways, and `.clockwise` (v1.1's ship state)
+// showed the far inner faces while `.counterClockwise` matched the
+// unculled depth-only reference exactly (CI run 47966438195).
 
 import Foundation
 
