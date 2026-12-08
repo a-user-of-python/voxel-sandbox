@@ -2,88 +2,15 @@ import Metal
 import MetalKit
 import simd
 
-/// Camera: orbit around a focus point (build-friendly) — yaw/pitch/distance.
-struct Camera {
-    var target = SIMD3<Float>(0, 3, 0)
-    var yaw: Float = 0.7
-    var pitch: Float = 0.5
-    var distance: Float = 26
-    var fov: Float = 60 * .pi / 180
-
-    var position: SIMD3<Float> {
-        let cp = cos(pitch), sp = sin(pitch)
-        let off = SIMD3<Float>(sin(yaw) * cp, sp, cos(yaw) * cp) * distance
-        return target + off
-    }
-    var forward: SIMD3<Float> { simd_normalize(target - position) }
-
-    func viewProj(aspect: Float) -> simd_float4x4 {
-        let view = simd_float4x4(lookAt: position, target: target, up: SIMD3<Float>(0, 1, 0))
-        let proj = simd_float4x4(perspectiveFov: fov, aspect: aspect, near: 0.1, far: 700)
-        return proj * view
-    }
-
-    /// World-space ray through a normalised device point (-1..1).
-    func ray(ndc: SIMD2<Float>, aspect: Float) -> (origin: SIMD3<Float>, dir: SIMD3<Float>) {
-        let vp = viewProj(aspect: aspect)
-        let inv = simd_inverse(vp)
-        let near4 = inv * SIMD4<Float>(ndc.x, ndc.y, 0, 1)
-        let far4 = inv * SIMD4<Float>(ndc.x, ndc.y, 1, 1)
-        let near = SIMD3<Float>(near4.x / near4.w, near4.y / near4.w, near4.z / near4.w)
-        let far = SIMD3<Float>(far4.x / far4.w, far4.y / far4.w, far4.z / far4.w)
-        return (position, simd_normalize(far - near))
-    }
-}
-
-extension simd_float4x4 {
-    init(lookAt eye: SIMD3<Float>, target: SIMD3<Float>, up: SIMD3<Float>) {
-        let z = simd_normalize(eye - target)
-        let x = simd_normalize(simd_cross(up, z))
-        let y = simd_cross(z, x)
-        self.init(columns: (
-            SIMD4<Float>(x.x, y.x, z.x, 0),
-            SIMD4<Float>(x.y, y.y, z.y, 0),
-            SIMD4<Float>(x.z, y.z, z.z, 0),
-            SIMD4<Float>(-simd_dot(x, eye), -simd_dot(y, eye), -simd_dot(z, eye), 1)
-        ))
-    }
-    init(perspectiveFov fov: Float, aspect: Float, near: Float, far: Float) {
-        let y = 1 / tan(fov * 0.5)
-        let x = y / aspect
-        let z = far / (near - far)
-        self.init(columns: (
-            SIMD4<Float>(x, 0, 0, 0),
-            SIMD4<Float>(0, y, 0, 0),
-            SIMD4<Float>(0, 0, z, -1),
-            SIMD4<Float>(0, 0, z * near, 0)
-        ))
-    }
-    init(translation t: SIMD3<Float>) {
-        self.init(columns: (SIMD4<Float>(1, 0, 0, 0), SIMD4<Float>(0, 1, 0, 0),
-                            SIMD4<Float>(0, 0, 1, 0), SIMD4<Float>(t.x, t.y, t.z, 1)))
-    }
-}
-
-struct Uniforms {
-    var viewProj = matrix_identity_float4x4
-    var model = matrix_identity_float4x4
-    var sunDir = SIMD3<Float>(0.45, 0.8, 0.35)
-    var cameraPos = SIMD3<Float>()
-    var fogDensity: Float = 0.0038
-    var time: Float = 0
-}
-
-// The mesher (Mesher + Vertex) lives in VoxelCore since v1.1 so its
-// winding/normal conventions are host-tested — see Mesher.swift there.
-
+/// The app's MTKView renderer. All pipeline state, scene state (cull /
+/// front-facing / depth), camera math and shaders live in the shared
+/// render core (Sources/VoxelRender/RenderCore.swift) — the same code
+/// the CI render tests drive offscreen — after v1.0/v1.1 both shipped
+/// an inside-out world that host-side math tests could not catch.
+/// This class only owns mesh-buffer management and frame stats.
 final class Renderer: NSObject, MTKViewDelegate {
-    let device: MTLDevice
-    private let queue: MTLCommandQueue
-    private let opaquePipeline: MTLRenderPipelineState
-    private let transparentPipeline: MTLRenderPipelineState
-    private let particlePipeline: MTLRenderPipelineState
-    private let linePipeline: MTLRenderPipelineState
-    private let depthState: MTLDepthStencilState
+    let core: VoxelRenderer
+    var device: MTLDevice { core.device }
 
     var controller: GameController?
     var camera = Camera()
@@ -100,75 +27,10 @@ final class Renderer: NSObject, MTKViewDelegate {
     private var fpsFrames = 0
 
     init(mtkView: MTKView) {
-        // Work through a local device handle: touching self.device inside
-        // the nested pipeline builder would count as using self before
-        // super.init(), which Swift forbids.
         let dev = mtkView.device ?? MTLCreateSystemDefaultDevice()!
-        device = dev
-        queue = dev.makeCommandQueue()!
-        let lib = dev.makeDefaultLibrary()!
-
-        func makePipeline(vertex: String, blending: Bool) -> MTLRenderPipelineState {
-            let desc = MTLRenderPipelineDescriptor()
-            desc.vertexFunction = lib.makeFunction(name: vertex)
-            desc.fragmentFunction = lib.makeFunction(name: "voxel_fragment")
-            desc.colorAttachments[0].pixelFormat = mtkView.colorPixelFormat
-            desc.depthAttachmentPixelFormat = mtkView.depthStencilPixelFormat
-            if blending {
-                desc.colorAttachments[0].isBlendingEnabled = true
-                desc.colorAttachments[0].rgbBlendOperation = .add
-                desc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
-                desc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-            }
-            let vd = MTLVertexDescriptor()
-            vd.attributes[0].format = .float3; vd.attributes[0].offset = 0; vd.attributes[0].bufferIndex = 0
-            vd.attributes[1].format = .float3; vd.attributes[1].offset = 12; vd.attributes[1].bufferIndex = 0
-            vd.attributes[2].format = .float4; vd.attributes[2].offset = 24; vd.attributes[2].bufferIndex = 0
-            vd.layouts[0].stride = MemoryLayout<Vertex>.stride
-            desc.vertexDescriptor = vd
-            return try! dev.makeRenderPipelineState(descriptor: desc)
-        }
-        opaquePipeline = makePipeline(vertex: "voxel_vertex", blending: false)
-        transparentPipeline = makePipeline(vertex: "voxel_vertex", blending: true)
-
-        // Particle pipeline (instanced cubes).
-        let pdesc = MTLRenderPipelineDescriptor()
-        pdesc.vertexFunction = lib.makeFunction(name: "particle_vertex")
-        pdesc.fragmentFunction = lib.makeFunction(name: "voxel_fragment")
-        pdesc.colorAttachments[0].pixelFormat = mtkView.colorPixelFormat
-        pdesc.depthAttachmentPixelFormat = mtkView.depthStencilPixelFormat
-        pdesc.colorAttachments[0].isBlendingEnabled = true
-        pdesc.colorAttachments[0].rgbBlendOperation = .add
-        pdesc.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
-        pdesc.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        let pvd = MTLVertexDescriptor()
-        pvd.attributes[0].format = .float3; pvd.attributes[0].offset = 0; pvd.attributes[0].bufferIndex = 0
-        pvd.attributes[1].format = .float3; pvd.attributes[1].offset = 12; pvd.attributes[1].bufferIndex = 0
-        pvd.layouts[0].stride = 24; pvd.layouts[0].stepFunction = .perVertex
-        pvd.attributes[2].format = .float3; pvd.attributes[2].offset = 0; pvd.attributes[2].bufferIndex = 2
-        pvd.attributes[3].format = .float4; pvd.attributes[3].offset = 12; pvd.attributes[3].bufferIndex = 2
-        pvd.attributes[4].format = .float; pvd.attributes[4].offset = 28; pvd.attributes[4].bufferIndex = 2
-        pvd.layouts[2].stride = 32; pvd.layouts[2].stepFunction = .perInstance
-        pdesc.vertexDescriptor = pvd
-        particlePipeline = try! dev.makeRenderPipelineState(descriptor: pdesc)
-
-        // Line pipeline.
-        let ldesc = MTLRenderPipelineDescriptor()
-        ldesc.vertexFunction = lib.makeFunction(name: "line_vertex")
-        ldesc.fragmentFunction = lib.makeFunction(name: "line_fragment")
-        ldesc.colorAttachments[0].pixelFormat = mtkView.colorPixelFormat
-        ldesc.depthAttachmentPixelFormat = mtkView.depthStencilPixelFormat
-        let lvd = MTLVertexDescriptor()
-        lvd.attributes[0].format = .float3; lvd.attributes[0].offset = 0; lvd.attributes[0].bufferIndex = 0
-        lvd.attributes[1].format = .float4; lvd.attributes[1].offset = 12; lvd.attributes[1].bufferIndex = 0
-        lvd.layouts[0].stride = 28
-        ldesc.vertexDescriptor = lvd
-        linePipeline = try! dev.makeRenderPipelineState(descriptor: ldesc)
-
-        let ddesc = MTLDepthStencilDescriptor()
-        ddesc.depthCompareFunction = .less
-        ddesc.isDepthWriteEnabled = true
-        depthState = dev.makeDepthStencilState(descriptor: ddesc)!
+        core = try! VoxelRenderer(device: dev,
+                                  colorPixelFormat: mtkView.colorPixelFormat,
+                                  depthPixelFormat: mtkView.depthStencilPixelFormat)
         super.init()
     }
 
@@ -245,7 +107,7 @@ final class Renderer: NSObject, MTKViewDelegate {
         let aspect = Float(view.drawableSize.width / max(1, view.drawableSize.height))
         var uniforms = Uniforms()
         if controller.usesPlayerView {
-            let (vp, eye) = playerViewProj(player: controller.player, aspect: aspect)
+            let (vp, eye) = PlayerCamera.viewProj(player: controller.player, aspect: aspect)
             uniforms.viewProj = vp
             uniforms.cameraPos = eye
         } else {
@@ -253,58 +115,40 @@ final class Renderer: NSObject, MTKViewDelegate {
             uniforms.cameraPos = camera.position
         }
         uniforms.time = Float(sim.time)
+        uniforms.voxelSize = World.voxelSize
 
         passDesc.colorAttachments[0].clearColor = MTLClearColor(red: 0.62, green: 0.74, blue: 0.86, alpha: 1)
-        guard let cmd = queue.makeCommandBuffer(),
+        guard let cmd = core.commandQueue.makeCommandBuffer(),
               let enc = cmd.makeRenderCommandEncoder(descriptor: passDesc) else { return }
-        enc.setDepthStencilState(depthState)
-        enc.setCullMode(.back)
-        // THE v1.0 INSIDE-OUT BUG: the mesh data is right-handed with
-        // counter-clockwise winding seen from outside, but Metal judges
-        // winding in framebuffer coordinates (y-down), where that data
-        // appears clockwise. With the default frontFace
-        // (.counterClockwise) every outward face was classified as a
-        // back face and culled — you saw the inside of the far walls.
-        enc.setFrontFacing(.clockwise)
+        core.setSceneState(enc)
 
-        // Opaque chunks + bodies.
-        enc.setRenderPipelineState(opaquePipeline)
-        var u = uniforms
-        enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
-        enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
+        // Opaque chunks, then bodies (each with its model matrix).
         for (_, mesh) in chunkMeshes {
-            if let buf = mesh.opaque, mesh.opaqueCount > 0 {
-                enc.setVertexBuffer(buf, offset: 0, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.opaqueCount)
+            if let buf = mesh.opaque {
+                core.drawVoxels(enc, buffer: buf, vertexCount: mesh.opaqueCount,
+                                uniforms: uniforms, transparent: false)
             }
         }
         for b in sim.bodies {
-            guard let mesh = bodyMeshes[b.id], let buf = mesh.opaque, mesh.opaqueCount > 0 else { continue }
+            guard let mesh = bodyMeshes[b.id], let buf = mesh.opaque else { continue }
             var bu = uniforms
             bu.model = bodyModelMatrix(b)
-            enc.setVertexBytes(&bu, length: MemoryLayout<Uniforms>.stride, index: 1)
-            enc.setFragmentBytes(&bu, length: MemoryLayout<Uniforms>.stride, index: 1)
-            enc.setVertexBuffer(buf, offset: 0, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.opaqueCount)
+            core.drawVoxels(enc, buffer: buf, vertexCount: mesh.opaqueCount,
+                            uniforms: bu, transparent: false)
         }
         // Transparent chunks + bodies.
-        enc.setRenderPipelineState(transparentPipeline)
-        enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
-        enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
         for (_, mesh) in chunkMeshes {
-            if let buf = mesh.transparent, mesh.transparentCount > 0 {
-                enc.setVertexBuffer(buf, offset: 0, index: 0)
-                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.transparentCount)
+            if let buf = mesh.transparent {
+                core.drawVoxels(enc, buffer: buf, vertexCount: mesh.transparentCount,
+                                uniforms: uniforms, transparent: true)
             }
         }
         for b in sim.bodies {
-            guard let mesh = bodyMeshes[b.id], let buf = mesh.transparent, mesh.transparentCount > 0 else { continue }
+            guard let mesh = bodyMeshes[b.id], let buf = mesh.transparent else { continue }
             var bu = uniforms
             bu.model = bodyModelMatrix(b)
-            enc.setVertexBytes(&bu, length: MemoryLayout<Uniforms>.stride, index: 1)
-            enc.setFragmentBytes(&bu, length: MemoryLayout<Uniforms>.stride, index: 1)
-            enc.setVertexBuffer(buf, offset: 0, index: 0)
-            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: mesh.transparentCount)
+            core.drawVoxels(enc, buffer: buf, vertexCount: mesh.transparentCount,
+                            uniforms: bu, transparent: true)
         }
         drawGhost(enc: enc, controller: controller, uniforms: uniforms)
         drawParticles(enc: enc, sim: sim, uniforms: uniforms)
@@ -326,29 +170,16 @@ final class Renderer: NSObject, MTKViewDelegate {
         lastFrameTime = now
     }
 
-    // MARK: - First-person (player) camera
+    // MARK: - First-person (player) camera (delegates to the shared core)
 
-    /// View-projection + eye position for the first-person player camera.
     func playerViewProj(player: Player, aspect: Float)
         -> (viewProj: simd_float4x4, eye: SIMD3<Float>) {
-        let eye = SIMD3<Float>(player.eyePosition.x, player.eyePosition.y, player.eyePosition.z)
-        let f = player.forward
-        let target = eye + SIMD3<Float>(f.x, f.y, f.z)
-        let view = simd_float4x4(lookAt: eye, target: target, up: SIMD3<Float>(0, 1, 0))
-        let proj = simd_float4x4(perspectiveFov: 60 * .pi / 180, aspect: aspect, near: 0.05, far: 700)
-        return (proj * view, eye)
+        PlayerCamera.viewProj(player: player, aspect: aspect)
     }
 
-    /// World-space ray through a normalised device point from the player's eye.
     func playerRay(player: Player, ndc: SIMD2<Float>, aspect: Float)
         -> (origin: SIMD3<Float>, dir: SIMD3<Float>) {
-        let (vp, eye) = playerViewProj(player: player, aspect: aspect)
-        let inv = simd_inverse(vp)
-        let near4 = inv * SIMD4<Float>(ndc.x, ndc.y, 0, 1)
-        let far4 = inv * SIMD4<Float>(ndc.x, ndc.y, 1, 1)
-        let near = SIMD3<Float>(near4.x / near4.w, near4.y / near4.w, near4.z / near4.w)
-        let far = SIMD3<Float>(far4.x / far4.w, far4.y / far4.w, far4.z / far4.w)
-        return (eye, simd_normalize(far - near))
+        PlayerCamera.ray(player: player, ndc: ndc, aspect: aspect)
     }
 
     // MARK: - Paste ghost preview
@@ -372,13 +203,8 @@ final class Renderer: NSObject, MTKViewDelegate {
             ghostCache = (key, buf, count)
         }
         guard let cache = ghostCache, let buf = cache.buffer, cache.count > 0 else { return }
-        enc.setRenderPipelineState(transparentPipeline)
-        var u = uniforms
-        u.model = matrix_identity_float4x4
-        enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
-        enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
-        enc.setVertexBuffer(buf, offset: 0, index: 0)
-        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: cache.count)
+        core.drawVoxels(enc, buffer: buf, vertexCount: cache.count,
+                        uniforms: uniforms, transparent: true)
     }
 
     private func bodyModelMatrix(_ b: Body) -> simd_float4x4 {
@@ -394,7 +220,6 @@ final class Renderer: NSObject, MTKViewDelegate {
         return tPos * rot * tNeg
     }
 
-    private var cubeBuffer: MTLBuffer?
     @MainActor
     private func drawParticles(enc: MTLRenderCommandEncoder, sim: Simulation, uniforms: Uniforms) {
         var instances: [Float] = []
@@ -407,38 +232,7 @@ final class Renderer: NSObject, MTKViewDelegate {
             let col: (Float, Float, Float) = pr.kind == .bolt ? (0.5, 0.85, 1.0) : (1.0, 0.6, 0.25)
             instances += [pr.position.x, pr.position.y, pr.position.z, col.0, col.1, col.2, 1.0, 0.22]
         }
-        if instances.isEmpty { return }
-        if cubeBuffer == nil {
-            var cube: [Float] = []
-            // 12 triangles for a unit cube with normals (positions+normals interleaved).
-            let faces: [(SIMD3<Float>, [SIMD3<Float>])] = [
-                (SIMD3(1, 0, 0), [SIMD3(0.5, -0.5, -0.5), SIMD3(0.5, 0.5, -0.5), SIMD3(0.5, 0.5, 0.5), SIMD3(0.5, -0.5, 0.5)]),
-                (SIMD3(-1, 0, 0), [SIMD3(-0.5, -0.5, 0.5), SIMD3(-0.5, 0.5, 0.5), SIMD3(-0.5, 0.5, -0.5), SIMD3(-0.5, -0.5, -0.5)]),
-                (SIMD3(0, 1, 0), [SIMD3(-0.5, 0.5, 0.5), SIMD3(0.5, 0.5, 0.5), SIMD3(0.5, 0.5, -0.5), SIMD3(-0.5, 0.5, -0.5)]),
-                (SIMD3(0, -1, 0), [SIMD3(-0.5, -0.5, -0.5), SIMD3(0.5, -0.5, -0.5), SIMD3(0.5, -0.5, 0.5), SIMD3(-0.5, -0.5, 0.5)]),
-                (SIMD3(0, 0, 1), [SIMD3(-0.5, -0.5, 0.5), SIMD3(0.5, -0.5, 0.5), SIMD3(0.5, 0.5, 0.5), SIMD3(-0.5, 0.5, 0.5)]),
-                (SIMD3(0, 0, -1), [SIMD3(0.5, -0.5, -0.5), SIMD3(-0.5, -0.5, -0.5), SIMD3(-0.5, 0.5, -0.5), SIMD3(0.5, 0.5, -0.5)]),
-            ]
-            for (n, corners) in faces {
-                let idx = [0, 1, 2, 0, 2, 3]
-                for i in idx {
-                    let c = corners[i]
-                    cube += [c.x, c.y, c.z, n.x, n.y, n.z]
-                }
-            }
-            cubeBuffer = device.makeBuffer(bytes: cube, length: cube.count * 4, options: .storageModeShared)
-        }
-        guard let instBuf = device.makeBuffer(bytes: instances, length: instances.count * 4,
-                                              options: .storageModeShared) else { return }
-        enc.setRenderPipelineState(particlePipeline)
-        var u = uniforms
-        u.model = matrix_identity_float4x4
-        enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
-        enc.setFragmentBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
-        enc.setVertexBuffer(cubeBuffer, offset: 0, index: 0)
-        enc.setVertexBuffer(instBuf, offset: 0, index: 2)
-        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 36,
-                           instanceCount: instances.count / 8)
+        core.drawParticles(enc, instances: instances, uniforms: uniforms)
     }
 
     @MainActor
@@ -460,24 +254,6 @@ final class Renderer: NSObject, MTKViewDelegate {
                 verts += [c.x, c.y, c.z, 1, 1, 1, 1]
             }
         }
-        guard let buf = device.makeBuffer(bytes: verts, length: verts.count * 4, options: .storageModeShared) else { return }
-        enc.setRenderPipelineState(linePipeline)
-        var u = uniforms
-        u.model = matrix_identity_float4x4
-        enc.setVertexBytes(&u, length: MemoryLayout<Uniforms>.stride, index: 1)
-        enc.setVertexBuffer(buf, offset: 0, index: 0)
-        enc.drawPrimitives(type: .line, vertexStart: 0, vertexCount: verts.count / 7)
-    }
-}
-
-extension simd_float4x4 {
-    init(_ q: Quat) {
-        let x = q.x, y = q.y, z = q.z, w = q.w
-        self.init(columns: (
-            SIMD4<Float>(1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w), 0),
-            SIMD4<Float>(2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w), 0),
-            SIMD4<Float>(2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y), 0),
-            SIMD4<Float>(0, 0, 0, 1)
-        ))
+        core.drawLines(enc, vertices: verts, uniforms: uniforms)
     }
 }

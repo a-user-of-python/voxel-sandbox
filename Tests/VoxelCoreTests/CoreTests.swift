@@ -565,8 +565,8 @@ final class ToolAuditTests: XCTestCase {
         XCTAssertNotNil(sim.body(id: bodyId), "car must not dock away while possessed")
         let moved = (body.position - start)
         let horizontal = (moved.x * moved.x + moved.z * moved.z).squareRoot()
-        XCTAssertGreaterThan(horizontal, 1.5,
-                             "car must drive; start \(start) end \(body.position) power \(body.powerFactor) wheelContact \(body.wheelContact)")
+        XCTAssertGreaterThan(horizontal, 2.5,
+                             "car must drive with margin (v1.2 $5 bar); start \(start) end \(body.position) power \(body.powerFactor) wheelContact \(body.wheelContact)")
     }
 
     func testDriveWithoutSeatExplainsItself() {
@@ -742,7 +742,7 @@ final class AcceptanceTests: XCTestCase {
         var maxY = startY
         var trace: [String] = []
         var t: Float = 0
-        while t < 30 {
+        while t < 45 {
             step(sim, seconds: 0.5)
             t += 0.5
             if body.velocity.length > 12 { body.control.pitch = 0.5 }
@@ -750,10 +750,10 @@ final class AcceptanceTests: XCTestCase {
             if Int(t * 2) % 6 == 0 {
                 trace.append(String(format: "%.0fs y=%.1f v=%.1f", t, body.position.y, body.velocity.length))
             }
-            if maxY > startY + 3 { break }
+            if maxY > startY + 4 { break }
         }
-        XCTAssertGreaterThan(maxY, startY + 2,
-                             "plane must gain altitude; start y \(startY), trace: \(trace.joined(separator: " | "))")
+        XCTAssertGreaterThan(maxY, startY + 3,
+                             "plane must gain altitude WITH MARGIN (v1.2 $5 bar); start y \(startY), trace: \(trace.joined(separator: " | "))")
     }
 
     /// §18.4 is testDriveCarEndToEnd (ToolAuditTests). §18.1 is
@@ -964,5 +964,112 @@ final class WeaponsTests: XCTestCase {
         XCTAssertEqual(sim.particles.count, 5)
         sim.particles.removeDistant(from: .zero, radius: 10)
         XCTAssertEqual(sim.particles.count, 0, "distant debris is removed by the cleanup setting")
+    }
+}
+
+// MARK: - v1.2: scripted full play session + old-save survival ($5 bar)
+
+final class PlaySessionTests: XCTestCase {
+    private func makeSim() -> Simulation { Simulation(world: World.makeFlat()) }
+    private func step(_ sim: Simulation, seconds: Float) {
+        var t: Float = 0
+        while t < seconds { sim.step(dt: 1.0 / 60.0); t += 1.0 / 60.0 }
+    }
+
+    /// One continuous session through every core loop — walk, build,
+    /// drive, blast, save, load into a fresh sim, reset — asserting
+    /// state at each stage and that nothing crashes or hangs.
+    func testFullPlaySession() {
+        let sim = makeSim()
+        let wood = MaterialDB.id(forKey: "wood")!
+        let alu = MaterialDB.id(forKey: "el_al")!
+        let steel = MaterialDB.id(forKey: "steel")!
+        let rubber = MaterialDB.id(forKey: "rubber")!
+
+        // 1. The player spawns, falls, lands, and walks.
+        var player = Player(feet: V3(0.125, 4.5, 0.125))
+        var input = PlayerInput()
+        for _ in 0..<180 { player.step(world: sim.world, input: input, dt: 1.0 / 60.0) }
+        XCTAssertEqual(player.feet.y, 2.0, accuracy: 0.01, "player lands on the ground surface")
+        XCTAssertTrue(player.grounded)
+        input.moveZ = 1
+        let startZ = player.feet.z
+        for _ in 0..<120 { player.step(world: sim.world, input: input, dt: 1.0 / 60.0) }
+        XCTAssertLessThan(player.feet.z, startZ - 3, "player walks forward (−Z)")
+
+        // 2. Build a small structure.
+        for x in 0..<3 { for y in 8..<11 {
+            sim.place(cell: IV3(x, y, 6), material: wood)
+        }}
+        XCTAssertEqual(sim.world.get(IV3(1, 9, 6)), wood)
+
+        // 3. Stamp the car, possess it, drive it.
+        sim.stamp(Prebuilts.car, at: IV3(-1, 8, -2), yaw: 0,
+                  primary: alu, secondary: steel, accent: rubber)
+        let hit = sim.raycastAll(origin: V3(0.125, 8, -0.125), direction: V3(0, -1, 0), maxDistance: 30)
+        XCTAssertNotNil(hit)
+        let outcome = sim.performTool(.possess, hit: hit!, material: alu, component: nil)
+        guard case .possessed(let bodyId) = outcome else {
+            return XCTFail("session: Drive must possess the car, got \(outcome)")
+        }
+        let car = sim.body(id: bodyId)!
+        let carStart = car.position
+        car.control.throttle = 1
+        step(sim, seconds: 4)
+        let carMoved = (car.position - carStart)
+        XCTAssertGreaterThan((carMoved.x * carMoved.x + carMoved.z * carMoved.z).squareRoot(), 1.0,
+                             "session: the car drives")
+
+        // 4. Blast the wooden structure: voxels go, debris flies.
+        let before = sim.world.totalVoxels
+        DamageSystem.blast(sim, centre: V3(0.375, 2.6, 1.625), radius: 1.6, powerKJ: 20000)
+        step(sim, seconds: 1)
+        XCTAssertLessThan(sim.world.totalVoxels, before, "session: blast removes voxels")
+
+        // 5. Save, load into a FRESH sim, keep playing.
+        let data = try! sim.makeSave().jsonData()
+        let decoded = SaveGame.decodeWithFallback(primary: data, backup: nil)
+        XCTAssertNotNil(decoded)
+        let sim2 = makeSim()
+        sim2.loadSave(decoded!.save)
+        step(sim2, seconds: 1)
+        XCTAssertGreaterThan(sim2.world.totalVoxels, 0, "session: loaded world is alive")
+
+        // 6. Reset: a brand-new flat world, stepped without incident.
+        let sim3 = makeSim()
+        step(sim3, seconds: 1)
+        XCTAssertEqual(sim3.world.totalVoxels, 524_288, "session: fresh flat world is intact")
+    }
+
+    /// A v1.0-era save (voxel states without the fields later versions
+    /// added) must decode through the fallback loader and play without
+    /// crashing — old saves are a promise, not a crash vector.
+    func testOldSaveWithoutNewerStateFieldsLoads() {
+        let sim = makeSim()
+        let wood = MaterialDB.id(forKey: "wood")!
+        sim.place(cell: IV3(0, 8, 0), material: wood)
+        // Damage the voxel so its state carries health/deformation data.
+        DamageSystem.blast(sim, centre: V3(0.375, 2.3, 0.375), radius: 0.8, powerKJ: 5)
+        let data = try! sim.makeSave().jsonData()
+        // Strip the newer per-voxel keys everywhere they appear,
+        // simulating a save written before those fields existed.
+        var obj = try! JSONSerialization.jsonObject(with: data)
+        func strip(_ node: Any) -> Any {
+            if var dict = node as? [String: Any] {
+                dict.removeValue(forKey: "deformation")
+                dict.removeValue(forKey: "emissive")
+                return dict.mapValues(strip)
+            }
+            if let arr = node as? [Any] { return arr.map(strip) }
+            return node
+        }
+        obj = strip(obj)
+        let stripped = try! JSONSerialization.data(withJSONObject: obj)
+        let decoded = SaveGame.decodeWithFallback(primary: stripped, backup: nil)
+        XCTAssertNotNil(decoded, "old-format save must decode via the fallback loader")
+        let sim2 = makeSim()
+        sim2.loadSave(decoded!.save)
+        step(sim2, seconds: 1) // must not crash
+        XCTAssertGreaterThan(sim2.world.totalVoxels, 0)
     }
 }
