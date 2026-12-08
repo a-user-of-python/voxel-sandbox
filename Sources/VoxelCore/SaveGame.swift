@@ -44,6 +44,17 @@ public struct SaveGame: Codable {
     public static func from(data: Data) throws -> SaveGame {
         try JSONDecoder().decode(SaveGame.self, from: data)
     }
+
+    /// Corrupted/incompatible save recovery (§15): try the primary data;
+    /// if it does not decode as a current-version save, fall back to the
+    /// backup copy. Returns nil only when neither is usable, so the
+    /// caller can keep playing on a fresh world instead of crashing.
+    public static func decodeWithFallback(primary: Data, backup: Data?)
+        -> (save: SaveGame, usedBackup: Bool)? {
+        if let s = try? from(data: primary), s.version == 1 { return (s, false) }
+        if let backup, let s = try? from(data: backup), s.version == 1 { return (s, true) }
+        return nil
+    }
 }
 
 extension Simulation {
