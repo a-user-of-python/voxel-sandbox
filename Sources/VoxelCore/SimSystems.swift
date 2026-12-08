@@ -11,6 +11,7 @@ extension Simulation {
 
     /// 10 Hz tick: fluids, thermal, chemistry, electrics, charge timers.
     func slowTick(dt: Float) {
+        let t0 = ProcessInfo.processInfo.systemUptime
         // Keep interest alive around dynamic bodies (molten debris etc.).
         for b in bodies {
             for local in b.surfaceVoxels where MaterialDB.def(b.voxels[local] ?? 0).phase == .liquid {
@@ -18,11 +19,14 @@ extension Simulation {
             }
         }
         ThermalSystem.tick(sim: self, dt: dt)
+        let chemStart = ProcessInfo.processInfo.systemUptime
         ChemistrySystem.tick(sim: self, dt: dt)
+        lastChemistryMs = (ProcessInfo.processInfo.systemUptime - chemStart) * 1000
         FluidsSystem.tick(sim: self, dt: dt)
         ElectricSystem.tick(sim: self, dt: dt)
         tickBlastCharges(dt: dt)
         tickComponentHeat(dt: dt)
+        lastSlowTickMs = (ProcessInfo.processInfo.systemUptime - t0) * 1000
     }
 
     private func tickBlastCharges(dt: Float) {
@@ -139,13 +143,21 @@ public enum VehicleSystem {
                 }
             case .motor:
                 // Wheel drive: force applied at a grounded wheel's contact.
+                // (Multiplier raised in v1.1: at ×3 a car could not
+                // overcome its own contact friction and never moved.)
                 if abs(input.throttle) > 0.01 && pf > 0 && body.wheelContact {
                     let fwd = body.orientation.rotate(V3(0, 0, 1))
-                    body.applyForce(fwd * (comp.power * 3.0 * input.throttle * pf), at: body.position, dt: dt)
+                    body.applyForce(fwd * (comp.power * 6.0 * input.throttle * pf), at: body.position, dt: dt)
                 }
             case .wing:
-                // Lift perpendicular to airflow, drag along it. Wing area is
-                // implicit in voxel size; coefficient tuned for gameplay.
+                // Lift perpendicular to airflow, drag along it.
+                // ARCADE WING MODEL (documented in PROGRESS.md): lift
+                // uses the standard ½ρv²·Cl·S form, but each wing voxel
+                // counts as 160× its face area of wing surface. Voxel
+                // aircraft are built from solid materials and are far
+                // denser than real aircraft; with true-area lift (the
+                // v1.0 model scaled lift by voxel *volume*) no voxel
+                // plane could ever take off — §18.5 failed by ~100×.
                 let v = body.velocity
                 let speed = v.length
                 if speed > 2 {
@@ -153,11 +165,12 @@ public enum VehicleSystem {
                     var liftDir = up - vHat * up.dot(vHat)
                     if liftDir.lengthSquared > 1e-4 {
                         liftDir = liftDir.normalized
-                        let lift = 0.5 * 1.225 * speed * speed * 0.55 * World.voxelVolume
+                        let area = World.voxelSize * World.voxelSize * 160 * max(comp.power, 0.2)
+                        let lift = 0.5 * 1.225 * speed * speed * 1.15 * area
                         body.applyForce(liftDir * lift, at: worldPos, dt: dt)
+                        // Induced+parasite drag ≈ 8% of lift (L/D ≈ 12).
+                        body.applyForce(-vHat * (lift * 0.08), at: worldPos, dt: dt)
                     }
-                    let drag = 0.5 * 1.225 * speed * speed * 0.06 * World.voxelVolume
-                    body.applyForce(-vHat * drag, at: worldPos, dt: dt)
                 }
             case .controlSurface:
                 // Torque from pilot input, scaled by airspeed (needs airflow).
@@ -167,7 +180,11 @@ public enum VehicleSystem {
                     let pitchAxis = body.orientation.rotate(V3(1, 0, 0))
                     let yawAxis = body.orientation.rotate(V3(0, 1, 0))
                     let rollAxis = body.orientation.rotate(V3(0, 0, 1))
-                    body.applyTorqueWorld(pitchAxis * (input.pitch * authority * body.mass), dt: dt)
+                    // Sign: +pitch input must raise the nose. Positive
+                    // torque about the body +X axis rotates the nose
+                    // (+Z) downward, hence the negation (v1.0 had the
+                    // ▲ button pitching the plane down).
+                    body.applyTorqueWorld(pitchAxis * (-input.pitch * authority * body.mass), dt: dt)
                     body.applyTorqueWorld(yawAxis * (input.yaw * authority * body.mass), dt: dt)
                     body.applyTorqueWorld(rollAxis * (input.roll * authority * body.mass), dt: dt)
                 }
@@ -175,10 +192,13 @@ public enum VehicleSystem {
                 break
             }
         }
-        // Steering torque from input on grounded vehicles.
+        // Steering torque from input on grounded vehicles. Positive
+        // steer = steer right: positive rotation about +Y turns the nose
+        // (+Z) toward +X, which is right when forward is +Z (v1.0 steered
+        // inverted).
         if abs(input.steer) > 0.01 && body.wheelContact {
             let yawAxis = body.orientation.rotate(V3(0, 1, 0))
-            body.applyTorqueWorld(yawAxis * (-input.steer * body.mass * 1.2), dt: dt)
+            body.applyTorqueWorld(yawAxis * (input.steer * body.mass * 1.2), dt: dt)
         }
         // Passive stability: wings damp roll toward level when flying.
         if body.components.values.contains(where: { $0.kind == .wing }) && body.velocity.length > 4 {
@@ -266,6 +286,17 @@ public enum ElectricSystem {
         return out
     }
 
+    /// Supply/demand ratio of the static-world network containing
+    /// `cell` (0 when unpowered or switched off). Query only: with
+    /// dt = 0 nothing drains. In v1.0 the static-world factor was
+    /// computed every tick and thrown away, so flipping a switch in the
+    /// world had no observable effect anywhere.
+    public static func networkFactor(sim: Simulation, at cell: IV3) -> Float {
+        var visited = Set<IV3>()
+        let net = flood(sim: sim, start: cell, visited: &visited, body: nil)
+        return powerNetwork(sim: sim, cells: net, body: nil, dt: 0)
+    }
+
     /// Returns supply/demand ratio (0…1+) for the network.
     @discardableResult
     static func powerNetwork(sim: Simulation, cells: [IV3], body: Body?, dt: Float) -> Float {
@@ -290,7 +321,10 @@ public enum ElectricSystem {
             let comp = body != nil ? body!.components[cell] : sim.worldComponents[cell]
             if comp?.kind == .toggleSwitch && comp?.on == false { switchOn = false }
         }
-        if !switchOn || supply <= 0 { return 0 }
+        if !switchOn || supply <= 0 {
+            setLampEmissive(sim: sim, cells: cells, body: body, factor: 0)
+            return 0
+        }
         let factor = demand > 0 ? min(1, supply / demand) : 1
         // Drain batteries proportionally to delivered power.
         let delivered = min(supply, demand) * factor
@@ -301,7 +335,34 @@ public enum ElectricSystem {
                 if body != nil { body!.components[cell] = comp } else { sim.worldComponents[cell] = comp }
             }
         }
+        setLampEmissive(sim: sim, cells: cells, body: body, factor: factor)
         return factor
+    }
+
+    /// Lamps glow while their network delivers power — the visible half
+    /// of the electrics system (v1.0 computed the factor but no lamp ever
+    /// lit, despite the "rendered emissive" comment).
+    private static func setLampEmissive(sim: Simulation, cells: [IV3], body: Body?, factor: Float) {
+        for cell in cells {
+            let comp = body != nil ? body!.components[cell] : sim.worldComponents[cell]
+            guard comp?.kind == .lamp else { continue }
+            let target: Float = (comp!.on && factor > 0) ? min(1, factor) : 0
+            if let body {
+                var st = body.state(atLocal: cell)
+                if abs(st.emissive - target) > 0.01 {
+                    st.emissive = target
+                    body.setState(atLocal: cell, st)
+                    body.meshDirty = true
+                }
+            } else {
+                var st = sim.world.state(at: cell)
+                if abs(st.emissive - target) > 0.01 {
+                    st.emissive = target
+                    sim.world.setState(at: cell, st)
+                    sim.world.noteVisualChange(at: cell)
+                }
+            }
+        }
     }
 }
 
@@ -487,7 +548,8 @@ public enum FluidsSystem {
         var processed = 0
         var stillActive = Set<IV3>()
         for cell in cells {
-            if processed > 20000 { stillActive.insert(cell); continue }
+            // Cap doubled for the 0.25 m grid (8× the cells per volume).
+            if processed > 40000 { stillActive.insert(cell); continue }
             let mat = sim.world.get(cell)
             if mat == 0 { continue }
             let def = MaterialDB.def(mat)
@@ -699,6 +761,10 @@ public struct Projectile {
     public var kind: Kind
     public var material: UInt16
     public var power: Float        // abstract game power setting
+    /// Remaining kinetic energy (kJ). A shell spends it punching through
+    /// voxels (paying each voxel's fracture energy) and detonates with
+    /// whatever is left when it meets something it cannot pay for.
+    public var energyKJ: Float = 0
     public var life: Float = 6
     public enum Kind { case bolt, shell }
 }
@@ -719,12 +785,14 @@ extension Simulation {
         case .blaster:
             projectiles.append(Projectile(position: origin + dir * 0.5,
                                           velocity: dir * 55, kind: .bolt,
-                                          material: 1, power: comp.power))
+                                          material: 1, power: comp.power,
+                                          energyKJ: WeaponSpec.boltEnergyKJ(power: comp.power)))
             pendingSounds.append(SoundEvent(kind: .impact, intensity: 0.7, position: origin, materialKey: "blaster"))
         case .cannon:
             projectiles.append(Projectile(position: origin + dir * 0.6,
                                           velocity: dir * 38, kind: .shell,
-                                          material: 1, power: comp.power))
+                                          material: 1, power: comp.power,
+                                          energyKJ: WeaponSpec.shellEnergyKJ(power: comp.power)))
             pendingSounds.append(SoundEvent(kind: .blast, intensity: 1, position: origin, materialKey: "cannon"))
         default:
             break
@@ -767,6 +835,14 @@ extension Simulation {
         }
     }
 
+    private func spawnBoltSparks(at pos: V3, material: UInt16) {
+        // Impact effects scale with the material: brittle materials throw
+        // more shards than ductile ones (§10 material-scaled effects).
+        let count = 4 + Int(MaterialDB.def(material).brittleness * 8)
+        particles.spawnEffect(kind: .spark, at: pos, count: count,
+                              color: (0.5, 0.85, 1.0), rng: &rng, speed: 2)
+    }
+
     func stepProjectiles(_ dt: Float) {
         var keep: [Projectile] = []
         for var p in projectiles {
@@ -774,40 +850,86 @@ extension Simulation {
             p.velocity += V3(0, -9.81, 0) * dt * (p.kind == .shell ? 1 : 0.05)
             let from = p.position
             let to = p.position + p.velocity * dt
-            // Segment test: sample along the path.
+            // Segment test: sample along the path, processing hits in
+            // order. A shell penetrates voxels it can pay the fracture
+            // energy for (thin wood wall: through, slower, energy spent)
+            // and detonates with its remaining energy on the first voxel
+            // it cannot pay for (thick steel: stopped, local damage).
             let steps = max(1, Int((to - from).length / (World.voxelSize * 0.5)))
-            var hitPoint: V3? = nil
-            var hitBody: Body? = nil
-            var hitLocal: IV3 = .zero
-            var hitCell: IV3 = .zero
-            var hitInBody = false
-            for s in 1...steps {
+            var dead = false
+            var penetrations = 0
+            for s in 1...steps where !dead {
                 let pos = from + (to - from) * (Float(s) / Float(steps))
                 let cell = World.cell(at: pos)
-                if world.isSolid(at: cell) { hitPoint = pos; hitCell = cell; break }
+                if world.isSolid(at: cell) {
+                    switch p.kind {
+                    case .bolt:
+                        let hitMat = world.get(cell)
+                        DamageSystem.impactWorld(self, cell: cell, energyKJ: p.energyKJ, soundAt: pos)
+                        spawnBoltSparks(at: pos, material: hitMat)
+                        dead = true
+                    case .shell:
+                        var paid = false
+                        var guardCount = 0
+                        while world.get(cell) != 0 && guardCount < 6 {
+                            let def = MaterialDB.def(world.get(cell))
+                            let st = world.state(at: cell)
+                            let cost = DamageSystem.fractureEnergyKJ(def, health: st.health,
+                                                                     deformation: st.deformation)
+                            if p.energyKJ <= cost * 1.05 { break }
+                            DamageSystem.impactWorld(self, cell: cell, energyKJ: cost * 1.15 + 0.01,
+                                                     soundAt: pos)
+                            p.energyKJ -= cost
+                            guardCount += 1
+                            if world.get(cell) == 0 { paid = true }
+                        }
+                        if paid && penetrations < 8 {
+                            p.velocity = p.velocity * 0.8
+                            penetrations += 1
+                        } else {
+                            DamageSystem.blast(self, centre: pos, radius: WeaponSpec.shellBlastRadius,
+                                               powerKJ: p.energyKJ)
+                            dead = true
+                        }
+                    }
+                    continue
+                }
                 for b in bodies {
                     let lc = b.localCell(atLocalPoint: b.toLocal(pos))
-                    if b.voxels[lc] != nil { hitPoint = pos; hitBody = b; hitLocal = lc; hitInBody = true; break }
-                }
-                if hitPoint != nil { break }
-            }
-            if let hp = hitPoint {
-                let speed = p.velocity.length
-                switch p.kind {
-                case .bolt:
-                    // Energy bolt: concentrated abstract damage.
-                    let energy = p.power * 0.02 * speed * 0.1
-                    if hitInBody, let b = hitBody {
-                        DamageSystem.impactBody(self, body: b, local: hitLocal, energyKJ: energy, soundAt: hp)
-                    } else {
-                        DamageSystem.impactWorld(self, cell: hitCell, energyKJ: energy, soundAt: hp)
+                    guard let mat = b.voxels[lc] else { continue }
+                    switch p.kind {
+                    case .bolt:
+                        DamageSystem.impactBody(self, body: b, local: lc, energyKJ: p.energyKJ, soundAt: pos)
+                        spawnBoltSparks(at: pos, material: mat)
+                        dead = true
+                    case .shell:
+                        var paid = false
+                        var guardCount = 0
+                        while b.voxels[lc] != nil && guardCount < 6 {
+                            let def = MaterialDB.def(b.voxels[lc]!)
+                            let st = b.state(atLocal: lc)
+                            let cost = DamageSystem.fractureEnergyKJ(def, health: st.health,
+                                                                     deformation: st.deformation)
+                            if p.energyKJ <= cost * 1.05 { break }
+                            DamageSystem.impactBody(self, body: b, local: lc, energyKJ: cost * 1.15 + 0.01,
+                                                    soundAt: pos)
+                            p.energyKJ -= cost
+                            guardCount += 1
+                            if b.voxels[lc] == nil { paid = true }
+                        }
+                        if paid && penetrations < 8 {
+                            p.velocity = p.velocity * 0.8
+                            penetrations += 1
+                        } else {
+                            DamageSystem.blast(self, centre: pos, radius: WeaponSpec.shellBlastRadius,
+                                               powerKJ: p.energyKJ)
+                            dead = true
+                        }
                     }
-                    particles.spawnEffect(kind: .spark, at: hp, count: 4, color: (0.5, 0.8, 1.0), rng: &rng, speed: 2)
-                case .shell:
-                    DamageSystem.blast(self, centre: hp, radius: 1.0, powerKJ: p.power * 0.35)
+                    break
                 }
-                continue
             }
+            if dead { continue }
             p.position = to
             if p.life > 0 && to.y > -5 { keep.append(p) }
         }
