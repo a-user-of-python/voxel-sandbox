@@ -94,7 +94,7 @@ public enum Prebuilts {
     }
 
     private static func comp(_ kind: ComponentKind, facing: Direction = .posY,
-                             power: Float = 1, on: Bool = false, charge: Float = 0) -> Component {
+                             power: Float = 1, on: Bool = true, charge: Float = 0) -> Component {
         var c = Component(kind: kind, facing: facing)
         c.power = power; c.on = on; c.charge = charge
         return c
