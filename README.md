@@ -72,5 +72,4 @@ device.
 
 ## License
 
-All rights reserved — viewing only, no use without written permission.
-See `LICENSE`.
+MIT — see `LICENSE`.
